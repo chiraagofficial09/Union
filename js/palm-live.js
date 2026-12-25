@@ -37,7 +37,9 @@ const touch=matchMedia('(pointer:coarse)').matches;
 const clamp=(v,min,high)=>Math.min(high,Math.max(min,v));
 const thumb=t=>assetURL('tiles/'+t.id+'/sm_diff.webp');
 let model,route,shortRoute,fullRoute,chapter=-1,active,drag=null,picked=null,pickOrigin=null;
-let entrance,queuedStop=null;
+let entrance,queuedStop=null,upperStarted=false;
+const upperRooms=new Set(['stairs','gallery','family','twins','bath3','primary','bath2','jade','bath4','veranda']);
+const upperTrigger=()=>route?route.timeAt(1051):Infinity;
 const details=$('#details');
 // Both routes follow the same rail through the kitchen, before the pool.
 const entranceEnd=()=>route.timeAt(225);
@@ -176,6 +178,7 @@ function paint(now){
   frame=0;
   const dt=last?clamp((now-last)/1000,.001,.04):1/60;
   last=now;
+  if(model&&!model.hasUpper()&&pos>=upperTrigger())ensureUpper(pos>=route.timeAt(1150));
   const stopped=entrance&&pos>=entranceEnd()&&playing;
   if(playing&&!stopped){
     playing.age+=dt;
@@ -255,6 +258,7 @@ function jump(value){
     notify('This room will open when the full villa is ready');
     return;
   }
+  if(model&&!model.hasUpper()&&value>=route.timeAt(1051))ensureUpper(true);
   goal=clamp(value,0,route.duration);
   velocity=0;
   const distance=Math.abs(pos-goal);
@@ -274,8 +278,10 @@ function step(dir){
   jump(match?.time??(dir>0?route.duration:0));
 }
 function sync(){
+  const info=model.surfaces.get(active);
+  if(!info)return;
   const t=tileFor(active);
-  const {data}=model.surfaces.get(active);
+  const {data}=info;
   const sample=t||byId.get(data.catalogue);
   const src=sample?thumb(sample):assetURL('models/palm-live/'+data.texture);
   $('#sample').style.backgroundImage='url("'+src+'")';
@@ -466,7 +472,7 @@ function fail(error){
 }
 canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fail(Error('Graphics context lost'));});
 canvas.addEventListener('webglcontextrestored',()=>location.reload());
-async function restoreFinishes(scene){
+async function restoreFinishes(scene,keys=null){
   // A saved tile may refer to geometry from an older pack. The rest of the
   // tour should still load if a particular finish is no longer available.
   async function restoreFinish(key){
@@ -476,7 +482,35 @@ async function restoreFinishes(scene){
     catch{delete selections[nameFor(key)];}
   }
   for(const key of Object.keys(selections))if(key.startsWith('panel~'))scene.restore(key);
-  await Promise.all([...scene.surfaces.keys()].filter(tileFor).map(restoreFinish));
+  const list=keys||[...scene.surfaces.keys()];
+  await Promise.all(list.filter(tileFor).map(restoreFinish));
+}
+async function ensureUpper(showStatus=false){
+  if(!model||model.hasUpper())return;
+  if(showStatus&&details.hidden){
+    $('#details span').textContent='Loading first floor';
+    $('#details button').hidden=true;
+    details.style.setProperty('--progress','55%');
+    details.hidden=false;
+  }
+  if(upperStarted)return;
+  upperStarted=true;
+  try{
+    const newKeys=await model.loadUpper();
+    await restoreFinishes(model,newKeys);
+    details.hidden=true;
+    showAreas();sync();schedule();
+  }catch(error){
+    console.error(error);
+    upperStarted=false;
+    if(showStatus){
+      $('#details span').textContent='First floor unavailable';
+      const retry=$('#details button');
+      retry.hidden=false;
+      retry.onclick=()=>ensureUpper(true);
+      details.hidden=false;
+    }
+  }
 }
 function showEntrance(on){
   $('#edit').hidden=on;
@@ -543,5 +577,13 @@ async function init(){
   $('#loading').hidden=true;
   performance.mark('villa-full');
   if(queuedStop!==null)jump(queuedStop);
+  // Defer first-floor inner rooms: load immediately if starting upstairs,
+  // silently in background on desktop, or on demand near the staircase on mobile.
+  if(upperRooms.has(id)||pos>=upperTrigger())ensureUpper(true);
+  else if(!touch){
+    const run=()=>ensureUpper(false);
+    if('requestIdleCallback' in window)requestIdleCallback(run,{timeout:2000});
+    else setTimeout(run,1500);
+  }
 }
 init().catch(fail);

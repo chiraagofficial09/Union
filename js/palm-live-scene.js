@@ -33,8 +33,11 @@ export async function createLive(canvas,progress,meta){
   const {poses}=meta;
   const materials=meta.materials.map(startingMaterial);
   // The original car scans (.003/.004) and roadside palms (.009) are absent from the pack.
+  // Defer upper-floor-only prints until villa-upper.glb is requested (saves startup bandwidth on mobile).
+  const deferredPrints=new Set(['print-7.webp','print-23.webp']);
   const names=[...new Set(materials.filter(m=>m.texture&&!excludedTree(m.name)&&
     !/^Material_0\.00[349]$/.test(m.name)).map(surfacePrint))];
+  const coreNames=names.filter(n=>!deferredPrints.has(n));
   const manager=new T.LoadingManager();
   manager.setURLModifier(assetURL);
   const cache=new Map(),loader=new T.TextureLoader(manager);
@@ -70,23 +73,18 @@ export async function createLive(canvas,progress,meta){
     }
   };
   const geometry=fetchGlb('villa.glb');
-  const geometry2=fetchGlb('villa-part2.glb');
   let loaded=0;
-  let [buf1,buf2,light,sky,rooms,plants]=await Promise.all([
-    geometry,geometry2,loader.loadAsync(asset('sky-light.webp')),loader.loadAsync('models/sky/bay_sky_equirect.webp'),
+  let [buf1,light,sky,rooms,plants]=await Promise.all([
+    geometry,loader.loadAsync(asset('sky-light.webp')),loader.loadAsync('models/sky/bay_sky_equirect.webp'),
     loader.loadAsync(asset('room-light.webp')),gltf.loadAsync(asset('planting.glb')),
-    ...names.map(async name=>{
+    ...coreNames.map(async name=>{
       const texture=await maps(/^(tiles|models)\//.test(name)?name:asset(name));
       cache.set(name,texture);
-      progress(5+65*(++loaded/names.length));
+      progress(5+68*(++loaded/coreNames.length));
     })
   ]);
   const model=await gltf.parseAsync(buf1,'');
   buf1=null;
-  progress(73);
-  const model2=await gltf.parseAsync(buf2,'');
-  buf2=null;
-  model.scene.add(...model2.scene.children);
   progress(76);
   for(const t of [light,rooms]){
     t.channel=1;
@@ -154,120 +152,129 @@ export async function createLive(canvas,progress,meta){
   const ceilings=new Map();
   const glass=[],fixtures=[],garage=[],entries=[];
   const kitchen=new Map();
-  model.scene.traverse(obj=>{
-    if(!obj.isMesh)return;
-    if(obj.userData.vehicle){
-      garage.push(obj);
-      obj.castShadow=!obj.material.transparent;
-      obj.receiveShadow=true;
-      if(obj.material.transparent){
-        obj.material.depthWrite=false;
-        obj.material.onBeforeCompile=carGlass;
-      }
-      return;
-    }
-    const id=Number(obj.material.name.substring(1));
-    const data=materials[id];
-    if(!data)throw Error('Missing material '+obj.material.name);
-    if(data.catalogue)matchTileScale(obj,meta.materials[id].scale);
-    // Crystal is the transparent shower screen in the original villa.
-    const pane=/architectural glazing|GlassTransmission|GlassAlpha|^Crystal$/.test(data.name);
-    const water=data.name==='Pool | clear water';
-    const vegetation=/palm|leaves|lawn|fern|plant|shrub|flower|tree|calathea/i.test(data.name);
-    obj.castShadow=!pane&&!water&&!data.emission;
-    obj.receiveShadow=!pane;
-    if(pane)glass.push(obj);
-    if(water&&!obj.geometry.hasAttribute('uv')){
-      // The live export skips UV0 on untextured materials. Project the pool
-      // ripples in metres after undoing the mesh's position quantization.
-      obj.updateWorldMatrix(true,false);
-      const positions=obj.geometry.getAttribute('position');
-      const uv=new Float32Array(positions.count*2),point=new T.Vector3();
-      for(let i=0;i<positions.count;i++){
-        point.fromBufferAttribute(positions,i).applyMatrix4(obj.matrixWorld);
-        uv[2*i]=point.x*.255;
-        uv[2*i+1]=point.z*.255;
-      }
-      obj.geometry.setAttribute('uv',new T.BufferAttribute(uv,2));
-    }
-    const role=obj.userData.kitchen;
-    const ceiling=obj.userData.ceiling;
-    const bank=ceiling?ceilings:role?kitchen:library;
-    const key=role?role+'-'+id:id;
-    if(!bank.has(key)){
-      const mat=new T.MeshStandardMaterial({
-        vertexColors:obj.geometry.hasAttribute('color'),
-        name:data.name,roughness:data.rough,metalness:data.metal,
-        color:new T.Color(...data.color),map:cache.get(surfacePrint(data))||null,
-        side:vegetation||data.alpha||data.name==='Linen'?T.DoubleSide:T.FrontSide,
-        alphaTest:data.alpha ? .42 : 0
-      });
-      if(data.baked){
-        mat.lightMap=data.roomMap?rooms:light;
-      }
-      if(data.emission>0)mat.emissive.copy(mat.color).multiplyScalar(data.emission*1.55);
-      if(data.name==='Material_0')mat.color.setRGB(1.35,1.11,.91);
-      if(/^(Material_0|fabric Mystere Mango Velvet|bed base|bed back|Sofa_01|pillow .+|blanket|bedsheet)$/.test(data.name)){
-        mat.roughness=.82;
-        mat.metalness=0;
-      }
-      if(data.floorReflection)mat.userData.floorReflection=true;
-      if(pane){
-        mat.transparent=true;mat.opacity=.16;mat.depthWrite=false;
-        mat.color.setRGB(.41,.43,.42);
-        mat.metalness=.97;mat.roughness=.078;mat.envMapIntensity=1.75;
-      }
-      if(water){mat.color.setHex(0x378e92);mat.roughness=.095;mat.metalness=.49;mat.transparent=true;mat.opacity=.36;mat.depthWrite=false;}
-      if(data.surface==='tv'){
-        mat.color.setHex(0x121417);
-        mat.metalness=.17;
-        mat.roughness=.14;
-      }
-      if(data.surface && data.surface!=='tv'){
-        surfaces.set(data.surface,{mat,data,original:mat.map,color:mat.color.clone(),version:0,meshes:[]});
-      }
-      details.push(look.assign(mat,data,pane,water).then(detail=>{
-        if(role)finishKitchen(mat,role);
-        if(data.catalogue){
-          mat.roughness=data.rough;
-          mat.color.setRGB(...data.color);
-          mat.envMapIntensity=2.35;
+  function registerMeshes(root,outDetails,outFixtures,outEntries,outMats,outSurfaceKeys){
+    root.traverse(obj=>{
+      if(!obj.isMesh)return;
+      if(obj.userData.vehicle){
+        garage.push(obj);
+        obj.castShadow=!obj.material.transparent;
+        obj.receiveShadow=true;
+        if(obj.material.transparent){
+          obj.material.depthWrite=false;
+          obj.material.onBeforeCompile=carGlass;
         }
-        if(ceiling==='plaster')lighting.attach(mat,'plaster');
-        else if(data.catalogue)lighting.attach(mat,'glaze');
-        else if(data.name==='Chalk lime render'&&data.zone==='upper')lighting.attach(mat,'slab');
-        else if(!data.emission&&!pane&&!water&&!vegetation&&!data.alpha&&data.surface!=='tv'&&
-          !['street','pool'].includes(data.zone)&&data.name!=='Silvered mirror')lighting.attach(mat);
-        if(data.catalogue){
-          const joints=tileJoints(mat,true);
-          if(data.surface){
-            const surface=surfaces.get(data.surface);
-            surface.detail=detail;
-            surface.joints=joints;
-            reveals.attach(mat);
+        return;
+      }
+      const id=Number(obj.material.name.substring(1));
+      const data=materials[id];
+      if(!data)throw Error('Missing material '+obj.material.name);
+      if(data.catalogue)matchTileScale(obj,meta.materials[id].scale);
+      // Crystal is the transparent shower screen in the original villa.
+      const pane=/architectural glazing|GlassTransmission|GlassAlpha|^Crystal$/.test(data.name);
+      const water=data.name==='Pool | clear water';
+      const vegetation=/palm|leaves|lawn|fern|plant|shrub|flower|tree|calathea/i.test(data.name);
+      obj.castShadow=!pane&&!water&&!data.emission;
+      obj.receiveShadow=!pane;
+      if(pane)glass.push(obj);
+      if(water&&!obj.geometry.hasAttribute('uv')){
+        // The live export skips UV0 on untextured materials. Project the pool
+        // ripples in metres after undoing the mesh's position quantization.
+        obj.updateWorldMatrix(true,false);
+        const positions=obj.geometry.getAttribute('position');
+        const uv=new Float32Array(positions.count*2),point=new T.Vector3();
+        for(let i=0;i<positions.count;i++){
+          point.fromBufferAttribute(positions,i).applyMatrix4(obj.matrixWorld);
+          uv[2*i]=point.x*.255;
+          uv[2*i+1]=point.z*.255;
+        }
+        obj.geometry.setAttribute('uv',new T.BufferAttribute(uv,2));
+      }
+      const role=obj.userData.kitchen;
+      const ceiling=obj.userData.ceiling;
+      const bank=ceiling?ceilings:role?kitchen:library;
+      const key=role?role+'-'+id:id;
+      if(!bank.has(key)){
+        const mat=new T.MeshStandardMaterial({
+          vertexColors:obj.geometry.hasAttribute('color'),
+          name:data.name,roughness:data.rough,metalness:data.metal,
+          color:new T.Color(...data.color),map:cache.get(surfacePrint(data))||null,
+          side:vegetation||data.alpha||data.name==='Linen'?T.DoubleSide:T.FrontSide,
+          alphaTest:data.alpha ? .42 : 0
+        });
+        if(data.baked){
+          mat.lightMap=data.roomMap?rooms:light;
+        }
+        if(data.emission>0)mat.emissive.copy(mat.color).multiplyScalar(data.emission*1.55);
+        if(data.name==='Material_0')mat.color.setRGB(1.35,1.11,.91);
+        if(/^(Material_0|fabric Mystere Mango Velvet|bed base|bed back|Sofa_01|pillow .+|blanket|bedsheet)$/.test(data.name)){
+          mat.roughness=.82;
+          mat.metalness=0;
+        }
+        if(data.floorReflection)mat.userData.floorReflection=true;
+        if(pane){
+          mat.transparent=true;mat.opacity=.16;mat.depthWrite=false;
+          mat.color.setRGB(.41,.43,.42);
+          mat.metalness=.97;mat.roughness=.078;mat.envMapIntensity=1.75;
+        }
+        if(water){mat.color.setHex(0x378e92);mat.roughness=.095;mat.metalness=.49;mat.transparent=true;mat.opacity=.36;mat.depthWrite=false;}
+        if(data.surface==='tv'){
+          mat.color.setHex(0x121417);
+          mat.metalness=.17;
+          mat.roughness=.14;
+        }
+        if(data.surface && data.surface!=='tv'){
+          surfaces.set(data.surface,{mat,data,original:mat.map,color:mat.color.clone(),version:0,meshes:[]});
+          outSurfaceKeys?.push(data.surface);
+        }
+        outDetails.push(look.assign(mat,data,pane,water).then(detail=>{
+          if(role)finishKitchen(mat,role);
+          if(data.catalogue){
+            mat.roughness=data.rough;
+            mat.color.setRGB(...data.color);
+            mat.envMapIntensity=2.35;
           }
-        }
-      }));
-      bank.set(key,mat);
-    }
-    obj.material=bank.get(key);
-    if(data.surface&&data.surface!=='tv')surfaces.get(data.surface).meshes.push(obj);
-    if(!ceiling)entries.push({mesh:obj,id,data});
-    if(obj.userData.sculta){
-      const vanity=obj.userData.sculta.some(part=>part==='basin'||part==='spout'||part==='drain');
-      fixtures.push({obj,data,vanity});
-    }
-  });
+          if(ceiling==='plaster')lighting.attach(mat,'plaster');
+          else if(data.catalogue)lighting.attach(mat,'glaze');
+          else if(data.name==='Chalk lime render'&&data.zone==='upper')lighting.attach(mat,'slab');
+          else if(!data.emission&&!pane&&!water&&!vegetation&&!data.alpha&&data.surface!=='tv'&&
+            !['street','pool'].includes(data.zone)&&data.name!=='Silvered mirror')lighting.attach(mat);
+          if(data.catalogue){
+            const joints=tileJoints(mat,true);
+            if(data.surface){
+              const surface=surfaces.get(data.surface);
+              surface.detail=detail;
+              surface.joints=joints;
+              reveals.attach(mat);
+            }
+          }
+        }));
+        bank.set(key,mat);
+        if(bank===library)outMats?.push([id,mat]);
+      }
+      obj.material=bank.get(key);
+      if(data.surface&&data.surface!=='tv')surfaces.get(data.surface).meshes.push(obj);
+      if(!ceiling)outEntries.push({mesh:obj,id,data});
+      if(obj.userData.sculta){
+        const vanity=obj.userData.sculta.some(part=>part==='basin'||part==='spout'||part==='drain');
+        outFixtures.push({obj,data,vanity});
+      }
+    });
+  }
+  const coreMats=[];
+  registerMeshes(model.scene,details,fixtures,entries,coreMats);
   await Promise.all(details);
   // The originals share material IDs with other furniture. Keep the local
   // reflections and diffuser treatment on the turned fittings only.
-  for(const {obj,data,vanity} of fixtures){
-    const original=obj.material;
-    obj.material=original.clone();
-    obj.material.onBeforeCompile=vanity?vanityGlaze:original.onBeforeCompile;
-    if(vanity && data.metal>.5)obj.material.roughness*=.8;
-    if(data.name==='Hand blown opal')obj.material.onBeforeCompile=opalGlass;
+  function finishFixtures(list){
+    for(const {obj,data,vanity} of list){
+      const original=obj.material;
+      obj.material=original.clone();
+      obj.material.onBeforeCompile=vanity?vanityGlaze:original.onBeforeCompile;
+      if(vanity && data.metal>.5)obj.material.roughness*=.8;
+      if(data.name==='Hand blown opal')obj.material.onBeforeCompile=opalGlass;
+    }
   }
+  finishFixtures(fixtures);
   look.plant(plants.scene,library);
   scene.add(model.scene,plants.scene);
   // Multisample coverage softens cut-out leaf edges without softening the tile prints.
@@ -336,11 +343,11 @@ export async function createLive(canvas,progress,meta){
   const outside=await probe(-1,2.9,1.5,128);
   const pool=await probe(0,.38,-18.75,128);
   const inside=await probe(-1,1.6,-9.5,128);
-  const upstairs=await probe(-6.25,5.2,-9.2,128);
+  let upstairs=null;
   const dining=await probe(-6.31,1.51,-11.12,64);
-  // The mirrors need a view inside the room, away from the outdoor sky.
+  // Ground-floor mirrors capture now; upper-floor probes run lazily with villa-upper.glb.
   const mirrors=new Map();
-  for(const [zone,room] of Object.entries({primary:'bath2',guest:'bath1',suites:'bath3',house:'powder'})){
+  for(const [zone,room] of Object.entries({guest:'bath1',house:'powder'})){
     const [x,y,z]=poses[meta.chapters.find(c=>c.id===room).frame];
     mirrors.set(zone,await probe(x,z,-y,64));
   }
@@ -355,29 +362,32 @@ export async function createLive(canvas,progress,meta){
     obj.material.envMap=carport;
     obj.material.envMapIntensity=obj.material.transparent?1.8:1.18;
   }
-  for(const [id,mat] of library){
-    const m=materials[id];
-    if(m.name==='Silvered mirror'){
-      mat.envMap=mirrors.get(m.zone);
-      mat.envMapIntensity=.83;
+  function assignEnvMaps(matEntries,fixList){
+    for(const [id,mat] of matEntries){
+      const m=materials[id];
+      if(m.name==='Silvered mirror'){
+        mat.envMap=mirrors.get(m.zone)||upstairs||inside;
+        mat.envMapIntensity=.83;
+      }
+      if(mat.transparent||m.surface||m.catalogue){
+        mat.envMap=['primary','suites','upper'].includes(m.zone)?(upstairs||inside):inside;
+        if(/^(bath\d|powder)(\.|$)/.test(m.surface))mat.envMap=mirrors.get(m.zone)||upstairs||inside;
+        if(m.surface==='kitchen.splash'||m.surface==='island.top')mat.envMap=dining;
+        if(['court','balcony.court'].includes(m.surface)||glass.some(o=>o.material===mat))mat.envMap=outside;
+        if(m.surface==='pool.deck'||m.name==='Pool | clear water')mat.envMap=pool;
+      }
+      if(m.surface==='tv'||m.surface==='floor'){
+        mat.envMap=inside;
+        mat.envMapIntensity=m.surface==='floor'?1.16:.8;
+      }
+      if(m.surface==='path'||m.surface==='monolith')mat.envMap=outside;
     }
-    if(mat.transparent||m.surface||m.catalogue){
-      mat.envMap=['primary','suites','upper'].includes(m.zone)?upstairs:inside;
-      if(/^(bath\d|powder)(\.|$)/.test(m.surface))mat.envMap=mirrors.get(m.zone);
-      if(m.surface==='kitchen.splash'||m.surface==='island.top')mat.envMap=dining;
-      if(['court','balcony.court'].includes(m.surface)||glass.some(o=>o.material===mat))mat.envMap=outside;
-      if(m.surface==='pool.deck'||m.name==='Pool | clear water')mat.envMap=pool;
+    for(const {obj,data,vanity} of fixList){
+      obj.material.envMap=vanity?(mirrors.get(data.zone)||upstairs||inside):inside;
+      obj.material.envMapIntensity=vanity?.70:.68;
     }
-    if(m.surface==='tv'||m.surface==='floor'){
-      mat.envMap=inside;
-      mat.envMapIntensity=m.surface==='floor'?1.16:.8;
-    }
-    if(m.surface==='path'||m.surface==='monolith')mat.envMap=outside;
   }
-  for(const {obj,data,vanity} of fixtures){
-    obj.material.envMap=vanity?mirrors.get(data.zone):inside;
-    obj.material.envMapIntensity=vanity?.70:.68;
-  }
+  assignEnvMaps(coreMats,fixtures);
   const planar=reflections(renderer,scene,mobile);
   const contact=contacts(renderer,scene,mobile);
   await planar.prepare(camera);
@@ -512,6 +522,54 @@ export async function createLive(canvas,progress,meta){
       }
     }
   }
+  let upperLoaded=false,upperTask=null;
+  async function loadUpper(){
+    if(upperLoaded)return [];
+    if(upperTask)return upperTask;
+    upperTask=(async()=>{
+      const missing=names.filter(n=>!cache.has(n));
+      let [upperBuf]=await Promise.all([
+        fetchGlb('villa-upper.glb'),
+        ...missing.map(async name=>{
+          const tex=await maps(/^(tiles|models)\//.test(name)?name:asset(name));
+          cache.set(name,tex);
+        })
+      ]);
+      const upperModel=await gltf.parseAsync(upperBuf,'');
+      upperBuf=null;
+      const newDetails=[],newFixtures=[],newEntries=[],newMats=[],newSurfaceKeys=[];
+      registerMeshes(upperModel.scene,newDetails,newFixtures,newEntries,newMats,newSurfaceKeys);
+      await Promise.all(newDetails);
+      finishFixtures(newFixtures);
+      await applyFinishes(upperModel.scene,look.texture);
+      upperModel.scene.traverse(obj=>{
+        if(obj.material?.alphaTest>0)obj.material.alphaToCoverage=true;
+        if(dusk&&obj.material?.isMeshStandardMaterial)shadeMaterial(obj.material);
+      });
+      // Attach newly added meshes into planar reflections, contact AO, and picker before moving into scene.
+      upperModel.scene.traverse(obj=>{
+        planar.attach(obj);
+        contact.attach(obj);
+      });
+      picker.add(upperModel.scene,newEntries);
+      model.scene.add(...upperModel.scene.children);
+      for(const pane of glass)pane.visible=false;
+      upstairs=await probe(-6.25,5.2,-9.2,128);
+      for(const [zone,room] of Object.entries({primary:'bath2',suites:'bath3'})){
+        const [x,y,z]=poses[meta.chapters.find(c=>c.id===room).frame];
+        mirrors.set(zone,await probe(x,z,-y,64));
+      }
+      for(const pane of glass)pane.visible=true;
+      assignEnvMaps(newMats,newFixtures);
+      renderer.shadowMap.needsUpdate=true;
+      upperLoaded=true;
+      return newSurfaceKeys;
+    })().catch(err=>{
+      upperTask=null;
+      throw err;
+    });
+    return upperTask;
+  }
   function dispose(){
     reveals.update(0,true);
     lighting.dispose();
@@ -523,7 +581,7 @@ export async function createLive(canvas,progress,meta){
     renderer.forceContextLoss();
   }
   return {draw,ripple,resize,pick,restore:picker.restore,finish,evening,originals,updateReveals:reveals.update,
-    dispose,surfaces,poses,chapters:meta.chapters};
+    loadUpper,hasUpper:()=>upperLoaded,dispose,surfaces,poses,chapters:meta.chapters};
 }
 
 function carGlass(shader){

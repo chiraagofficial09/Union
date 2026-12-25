@@ -80,20 +80,23 @@ export function patchGeometry(entry,plane){
 
 export function surfacePicker(scene,entries,surfaces){
   const targets=new Map(),byMesh=new Map(),ray=new T.Raycaster(),pointer=new T.Vector2();
-  for(const {mesh,id,data} of entries){
-    if(!data.baked||!data.texture||!data.scale||mesh.isInstancedMesh||!mesh.geometry.index||
-      !mesh.geometry.attributes.uv||!mesh.geometry.attributes.uv1||data.surface==='tv')continue;
-    if(!data.surface&&!data.catalogue&&!shell.test(data.name))continue;
-    const token=id+'-'+(mesh.userData.assembly||'base');
-    const entry={token,mesh,data,planes:new Map()};
-    targets.set(token,entry);byMesh.set(mesh,entry);
-  }
   // Only the original meshes participate in picking, including opaque
   // furniture. A glass shower screen should not block the tile behind it.
   const objects=[];
-  scene.traverse(o=>{
-    if(o.isMesh&&(!o.material.transparent||o.material.name==='Pool | clear water'))objects.push(o);
-  });
+  function add(root,list){
+    for(const {mesh,id,data} of list){
+      if(!data.baked||!data.texture||!data.scale||mesh.isInstancedMesh||!mesh.geometry.index||
+        !mesh.geometry.attributes.uv||!mesh.geometry.attributes.uv1||data.surface==='tv')continue;
+      if(!data.surface&&!data.catalogue&&!shell.test(data.name))continue;
+      const token=id+'-'+(mesh.userData.assembly||'base');
+      const entry={token,mesh,data,planes:new Map()};
+      targets.set(token,entry);byMesh.set(mesh,entry);
+    }
+    root.traverse(o=>{
+      if(o.isMesh&&(!o.material.transparent||o.material.name==='Pool | clear water'))objects.push(o);
+    });
+  }
+  add(scene,entries);
   function pick(camera,x,y,point){
     ray.setFromCamera(pointer.set(x,y),camera);
     const hit=ray.intersectObjects(objects,false)[0];
@@ -124,5 +127,5 @@ export function surfacePicker(scene,entries,surfaces){
     const plane=region(entry,Number(seed));
     if(plane)return panel(entry,plane);
   }
-  return {pick,restore};
+  return {pick,restore,add};
 }

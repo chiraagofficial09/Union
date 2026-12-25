@@ -2155,7 +2155,7 @@
 			}
 		};
 		const geometry = fetchGlb("villa.glb");
-		const geometry2 = fetchGlb("villa-part2.glb");
+		const geometry2 = fetchGlb("villa-upper.glb");
 		let loaded = 0;
 		let [buf1, buf2, light, sky, rooms, plants] = await Promise.all([
 			geometry,
