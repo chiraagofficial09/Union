@@ -1,0 +1,27 @@
+Union Ceramic Villa — Palm Court
+
+This package contains the project's existing Palm Court model and Union Ceramic tile scans.
+Three.js, meshoptimizer and the Geist font have separate notices in this directory.
+
+Garage models in villa.glb
+CarConcept by Eric Chadwick, Darmstadt Graphics Group GmbH. CC BY 4.0.
+Khronos trademark on the original logo.
+Source https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept
+Ferrari 458 Italia from the project's bundled ferrari_458.glb. The project credits list the
+Sketchfab community Ferrari 458 Italia catalogue under CC BY 4.0 / Community.
+Both models have merged and simplified parts and modified paint, lights and glass.
+Licence https://creativecommons.org/licenses/by/4.0/
+
+CC0 material and environment credits
+Industrial Sunset 02 (Pure Sky) by Sergej Majboroda, sky edits by Jarod Guest, Poly Haven.
+The project adapted the sky for live rendering.
+Rough Linen and Waffle Pique Cotton from Poly Haven.
+Scans from ambientCG by Lennart Demes include Plaster001, Travertine001, Asphalt028A,
+Ground110, Wood049, PavingStones057, Concrete034, Concrete035, Bark015 and BrushedIron02.
+
+Poly Haven furnishings and plants (CC0)
+Sofa 01 by Kirill Sannikov. Modern Arm Chair 01 by Vibrant Nordic.
+Mid Century Lounge Chair by Kuutti Siitonen.
+Fern 02 and Calathea Orbifolia 01 by Rico Cilliers and Rob Tuytel.
+Potted Plant 01 and 02, Shrub 02, 03 and 04, and Shrub Sorrel 01 by Rico Cilliers.
+Potted Plant 04 by James Ray Cock.

@@ -1,0 +1,506 @@
+const T=window.Villa3D;
+import {edgeFilter} from './palm-edge-filter.js';
+import {applyFinishes,tileJoints} from './palm-finishes.js';
+import {surfacePicker,patchGeometry} from './palm-picking.js';
+import {finishKitchen} from './palm-kitchen.js';
+import {excludedTree} from './palm-planting.js';
+import {contacts} from './palm-contacts.js';
+import {reflections} from './palm-reflections.js';
+import {daylight,opalGlass,vanityGlaze,surfacePrint} from './palm-daylight.js';
+import {ceilingLighting} from './palm-ceiling-light.js';
+import {startingMaterial,matchTileScale,glazedRoughness,tilePrint} from './palm-glaze.js';
+import {tileReveals} from './palm-tile-reveal.js';
+const {GLTFLoader}=window.Villa3D;
+const {MeshoptDecoder}=window.Villa3D;
+import {assetURL} from './assets.js';
+import {placeCamera} from './palm-camera.js';
+
+const folder='models/palm-live/';
+const asset=name=>folder+name;
+const width=3840;
+const height=2400;
+
+export async function createLive(canvas,progress,meta){
+  const renderer=new T.WebGLRenderer({canvas,alpha:false,antialias:true,powerPreference:'high-performance'});
+  renderer.toneMapping=T.AgXToneMapping;
+  const edges=edgeFilter(renderer);
+  renderer.shadowMap.enabled=true;
+  renderer.shadowMap.type=T.PCFShadowMap;
+  renderer.shadowMap.autoUpdate=false;
+  const scene=new T.Scene(),camera=new T.PerspectiveCamera(64,1,.032,165);
+  const scans=await fetch(assetURL(asset('relief/index.json'))).then(r=>r.json());
+  const {poses}=meta;
+  const materials=meta.materials.map(startingMaterial);
+  // The original car scans (.003/.004) and roadside palms (.009) are absent from the pack.
+  const names=[...new Set(materials.filter(m=>m.texture&&!excludedTree(m.name)&&
+    !/^Material_0\.00[349]$/.test(m.name)).map(surfacePrint))];
+  const manager=new T.LoadingManager();
+  manager.setURLModifier(assetURL);
+  const cache=new Map(),loader=new T.TextureLoader(manager);
+  const aniso=Math.min(renderer.capabilities.getMaxAnisotropy(),8);
+  const maps=async path=>{
+    const map=await loader.loadAsync(path);
+    map.flipY=false;
+    map.colorSpace=T.SRGBColorSpace;
+    map.wrapS=map.wrapT=T.RepeatWrapping;
+    map.anisotropy=aniso;
+    return map;
+  };
+  const gltf=new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder);
+  const look=daylight(loader,aniso,scans);
+  const details=[];
+  const geometry=gltf.loadAsync(asset('villa.glb'));
+  let loaded=0;
+  const [model,light,sky,rooms,plants]=await Promise.all([
+    geometry,loader.loadAsync(asset('sky-light.webp')),loader.loadAsync('models/sky/bay_sky_equirect.webp'),
+    loader.loadAsync(asset('room-light.webp')),gltf.loadAsync(asset('planting.glb')),
+    ...names.map(async name=>{
+      const texture=await maps(/^(tiles|models)\//.test(name)?name:asset(name));
+      cache.set(name,texture);
+      progress(5+70*(++loaded/names.length));
+    })
+  ]);
+  for(const t of [light,rooms]){
+    t.channel=1;
+    t.flipY=false;
+    t.anisotropy=aniso;
+  }
+  sky.colorSpace=T.SRGBColorSpace;
+  sky.mapping=T.EquirectangularReflectionMapping;
+  scene.background=scene.environment=sky;
+  scene.backgroundIntensity=1.26;
+  scene.environmentIntensity=.42;
+  // Light through the pool glazing and a wider, cooler fill from the street.
+  // Cache both shadow maps between assembly updates, including while walking.
+  const mobile=matchMedia('(pointer:coarse)').matches;
+  const sun=[];
+  function daylightSource(color,intensity,position,target,size,radius,span,bias){
+    const light=new T.DirectionalLight(color,intensity);
+    light.position.set(...position);
+    light.target.position.set(...target);
+    light.castShadow=true;
+    light.shadow.mapSize.set(size,size);
+    light.shadow.radius=radius;
+    Object.assign(light.shadow.camera,{left:-span,right:span,top:span,bottom:-span,near:.2,far:70});
+    light.shadow.normalBias=bias;
+    light.shadow.bias=-.00009;
+    scene.add(light,light.target);
+    sun.push({light,intensity,color});
+  }
+  daylightSource(0xffe3bb,7.24,[10,15,-35],[0,0,-7],mobile?2048:3584,3.1,20,.012);
+  daylightSource(0xfff3df,3.27,[17,18,20],[0,0,-7],mobile?1024:2048,5.1,21,.018);
+  const dome=new T.HemisphereLight(0xddeaff,0xcfab81,.74);
+  scene.add(dome);
+  const fill=new T.PointLight(0xffefd4,4.8,10);
+  fill.position.set(-.2,4.6,-11.9);
+  scene.add(fill);
+  let dusk=false;
+  function shadeMaterial(mat){
+    mat.userData.daylight??=[mat.lightMapIntensity,mat.envMapIntensity,mat.emissiveIntensity];
+    const [baked,reflection,emission]=mat.userData.daylight;
+    mat.lightMapIntensity=baked*(dusk ? .31 : 1);
+    mat.envMapIntensity=reflection*(dusk ? .38 : 1);
+    mat.emissiveIntensity=emission*(dusk ? 1.5 : 1);
+  }
+  function evening(on){
+    dusk=on;
+    scene.backgroundIntensity=on?.085:1.26;
+    scene.environmentIntensity=on?.12:.42;
+    for(const {light,intensity,color} of sun){
+      light.intensity=intensity*(on?.095:1);
+      light.color.setHex(on?0x8cadff:color);
+    }
+    dome.intensity=on?.21:.74;
+    fill.intensity=on?19:4.8;
+    const materials=new Set();
+    scene.traverse(obj=>{
+      const mat=obj.material;
+      if(!mat?.isMeshStandardMaterial||materials.has(mat))return;
+      materials.add(mat);
+      shadeMaterial(mat);
+    });
+  }
+  const surfaces=new Map(),library=new Map();
+  const reveals=tileReveals();
+  const lighting=ceilingLighting(model.scene);
+  const ceilings=new Map();
+  const glass=[],fixtures=[],garage=[],entries=[];
+  const kitchen=new Map();
+  model.scene.traverse(obj=>{
+    if(!obj.isMesh)return;
+    if(obj.userData.vehicle){
+      garage.push(obj);
+      obj.castShadow=!obj.material.transparent;
+      obj.receiveShadow=true;
+      if(obj.material.transparent){
+        obj.material.depthWrite=false;
+        obj.material.onBeforeCompile=carGlass;
+      }
+      return;
+    }
+    const id=Number(obj.material.name.substring(1));
+    const data=materials[id];
+    if(!data)throw Error('Missing material '+obj.material.name);
+    if(data.catalogue)matchTileScale(obj,meta.materials[id].scale);
+    // Crystal is the transparent shower screen in the original villa.
+    const pane=/architectural glazing|GlassTransmission|GlassAlpha|^Crystal$/.test(data.name);
+    const water=data.name==='Pool | clear water';
+    const vegetation=/palm|leaves|lawn|fern|plant|shrub|flower|tree|calathea/i.test(data.name);
+    obj.castShadow=!pane&&!water&&!data.emission;
+    obj.receiveShadow=!pane;
+    if(pane)glass.push(obj);
+    if(water&&!obj.geometry.hasAttribute('uv')){
+      // The live export skips UV0 on untextured materials. Project the pool
+      // ripples in metres after undoing the mesh's position quantization.
+      obj.updateWorldMatrix(true,false);
+      const positions=obj.geometry.getAttribute('position');
+      const uv=new Float32Array(positions.count*2),point=new T.Vector3();
+      for(let i=0;i<positions.count;i++){
+        point.fromBufferAttribute(positions,i).applyMatrix4(obj.matrixWorld);
+        uv[2*i]=point.x*.255;
+        uv[2*i+1]=point.z*.255;
+      }
+      obj.geometry.setAttribute('uv',new T.BufferAttribute(uv,2));
+    }
+    const role=obj.userData.kitchen;
+    const ceiling=obj.userData.ceiling;
+    const bank=ceiling?ceilings:role?kitchen:library;
+    const key=role?role+'-'+id:id;
+    if(!bank.has(key)){
+      const mat=new T.MeshStandardMaterial({
+        vertexColors:obj.geometry.hasAttribute('color'),
+        name:data.name,roughness:data.rough,metalness:data.metal,
+        color:new T.Color(...data.color),map:cache.get(surfacePrint(data))||null,
+        side:vegetation||data.alpha||data.name==='Linen'?T.DoubleSide:T.FrontSide,
+        alphaTest:data.alpha ? .42 : 0
+      });
+      if(data.baked){
+        mat.lightMap=data.roomMap?rooms:light;
+      }
+      if(data.emission>0)mat.emissive.copy(mat.color).multiplyScalar(data.emission*1.55);
+      if(data.name==='Material_0')mat.color.setRGB(1.35,1.11,.91);
+      if(/^(Material_0|fabric Mystere Mango Velvet|bed base|bed back|Sofa_01|pillow .+|blanket|bedsheet)$/.test(data.name)){
+        mat.roughness=.82;
+        mat.metalness=0;
+      }
+      if(data.floorReflection)mat.userData.floorReflection=true;
+      if(pane){
+        mat.transparent=true;mat.opacity=.16;mat.depthWrite=false;
+        mat.color.setRGB(.41,.43,.42);
+        mat.metalness=.97;mat.roughness=.078;mat.envMapIntensity=1.75;
+      }
+      if(water){mat.color.setHex(0x378e92);mat.roughness=.095;mat.metalness=.49;mat.transparent=true;mat.opacity=.36;mat.depthWrite=false;}
+      if(data.surface==='tv'){
+        mat.color.setHex(0x121417);
+        mat.metalness=.17;
+        mat.roughness=.14;
+      }
+      if(data.surface && data.surface!=='tv'){
+        surfaces.set(data.surface,{mat,data,original:mat.map,color:mat.color.clone(),version:0,meshes:[]});
+      }
+      details.push(look.assign(mat,data,pane,water).then(detail=>{
+        if(role)finishKitchen(mat,role);
+        if(data.catalogue){
+          mat.roughness=data.rough;
+          mat.color.setRGB(...data.color);
+          mat.envMapIntensity=2.35;
+        }
+        if(ceiling==='plaster')lighting.attach(mat,'plaster');
+        else if(data.catalogue)lighting.attach(mat,'glaze');
+        else if(data.name==='Chalk lime render'&&data.zone==='upper')lighting.attach(mat,'slab');
+        else if(!data.emission&&!pane&&!water&&!vegetation&&!data.alpha&&data.surface!=='tv'&&
+          !['street','pool'].includes(data.zone)&&data.name!=='Silvered mirror')lighting.attach(mat);
+        if(data.catalogue){
+          const joints=tileJoints(mat,true);
+          if(data.surface){
+            const surface=surfaces.get(data.surface);
+            surface.detail=detail;
+            surface.joints=joints;
+            reveals.attach(mat);
+          }
+        }
+      }));
+      bank.set(key,mat);
+    }
+    obj.material=bank.get(key);
+    if(data.surface&&data.surface!=='tv')surfaces.get(data.surface).meshes.push(obj);
+    if(!ceiling)entries.push({mesh:obj,id,data});
+    if(obj.userData.sculta){
+      const vanity=obj.userData.sculta.some(part=>part==='basin'||part==='spout'||part==='drain');
+      fixtures.push({obj,data,vanity});
+    }
+  });
+  await Promise.all(details);
+  // The originals share material IDs with other furniture. Keep the local
+  // reflections and diffuser treatment on the turned fittings only.
+  for(const {obj,data,vanity} of fixtures){
+    const original=obj.material;
+    obj.material=original.clone();
+    obj.material.onBeforeCompile=vanity?vanityGlaze:original.onBeforeCompile;
+    if(vanity && data.metal>.5)obj.material.roughness*=.8;
+    if(data.name==='Hand blown opal')obj.material.onBeforeCompile=opalGlass;
+  }
+  look.plant(plants.scene,library);
+  scene.add(model.scene,plants.scene);
+  // Multisample coverage softens cut-out leaf edges without softening the tile prints.
+  scene.traverse(obj=>{
+    if(obj.material?.alphaTest>0)obj.material.alphaToCoverage=true;
+  });
+  const picker=surfacePicker(scene,entries,surfaces);
+  function pick(clientX,clientY){
+    const rect=canvas.getBoundingClientRect();
+    const x=2*(clientX-rect.left)/rect.width-1,y=1-2*(clientY-rect.top)/rect.height;
+    if(Math.abs(x)<=1&&Math.abs(y)<=1){
+      const origin=new T.Vector3();
+      const result=picker.pick(camera,x,y,origin);
+      if(result)return {...result,origin};
+    }
+  }
+  await applyFinishes(scene,look.texture);
+  const limit=Math.min(renderer.capabilities.maxTextureSize,renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE));
+  function resize(){
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    // Supersample on desktop, including displays below UHD. A phone uses
+    // its own physical pixel grid to stay within its graphics memory.
+    const ratio=Math.min(mobile?devicePixelRatio:Infinity,width/w,(w>h?height:width)/h,limit/Math.max(w,h),Math.sqrt(9216000/(w*h)));
+    renderer.setSize(Math.round(w*ratio),Math.round(h*ratio),false);
+    camera.aspect=w/h;
+  }
+  resize();
+  function draw(pose,pan,tilt,now=performance.now()){
+    placeCamera(camera,pose,pan,tilt);
+    renderer.toneMappingExposure=(dusk?.77:1)*(1.14+.18*T.MathUtils.smoothstep(pose[1],-4,2));
+    look.poolTime.value=now*.001;
+    contact.active.value=false;
+    planar.update(camera,true);
+    contact.update(camera);
+    contact.active.value=true;
+    renderer.render(scene,camera);
+    edges.draw();
+    return planar.poolVisible(camera);
+  }
+  // The room and camera are still. Keep the previous reflection and contact
+  // buffers, updating only the water phase and the final colour pass.
+  function ripple(now){
+    look.poolTime.value=now*.001;
+    renderer.render(scene,camera);
+    edges.draw();
+  }
+  progress(80);
+  renderer.shadowMap.needsUpdate=true;
+  // Capture the actual courtyard and living room once. The reflection vector
+  // still changes with the camera and material roughness while walking.
+  const probes=[];
+  async function probe(x,y,z){
+    // Each capture renders six faces. Give the entrance controls a frame
+    // between captures instead of queuing all sixty renders in one task.
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    const cube=new T.WebGLCubeRenderTarget(256,{type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType});
+    const viewer=new T.CubeCamera(.06,110,cube);
+    viewer.position.set(x,y,z);
+    viewer.update(renderer,scene);
+    probes.push(cube);
+    progress(80+probes.length);
+    return cube.texture;
+  }
+  for(const pane of glass)pane.visible=false;
+  const outside=await probe(-1,2.9,1.5);
+  const pool=await probe(0,.38,-18.75);
+  const inside=await probe(-1,1.6,-9.5);
+  const upstairs=await probe(-6.25,5.2,-9.2);
+  const dining=await probe(-6.31,1.51,-11.12);
+  // The mirrors need a view inside the room, away from the outdoor sky.
+  const mirrors=new Map();
+  for(const [zone,room] of Object.entries({primary:'bath2',guest:'bath1',suites:'bath3',house:'powder'})){
+    const [x,y,z]=poses[meta.chapters.find(c=>c.id===room).frame];
+    mirrors.set(zone,await probe(x,z,-y));
+  }
+  for(const pane of glass)pane.visible=true;
+  for(const mat of kitchen.values())mat.envMap=dining;
+  // Capture the canopy strips, palms and driveway at bonnet height without
+  // reflecting the car back onto its own paint.
+  for(const obj of garage)obj.visible=false;
+  const carport=await probe(-7.42,1.14,-1.32);
+  for(const obj of garage){
+    obj.visible=true;
+    obj.material.envMap=carport;
+    obj.material.envMapIntensity=obj.material.transparent?1.8:1.18;
+  }
+  for(const [id,mat] of library){
+    const m=materials[id];
+    if(m.name==='Silvered mirror'){
+      mat.envMap=mirrors.get(m.zone);
+      mat.envMapIntensity=.83;
+    }
+    if(mat.transparent||m.surface||m.catalogue){
+      mat.envMap=['primary','suites','upper'].includes(m.zone)?upstairs:inside;
+      if(/^(bath\d|powder)(\.|$)/.test(m.surface))mat.envMap=mirrors.get(m.zone);
+      if(m.surface==='kitchen.splash'||m.surface==='island.top')mat.envMap=dining;
+      if(['court','balcony.court'].includes(m.surface)||glass.some(o=>o.material===mat))mat.envMap=outside;
+      if(m.surface==='pool.deck'||m.name==='Pool | clear water')mat.envMap=pool;
+    }
+    if(m.surface==='tv'||m.surface==='floor'){
+      mat.envMap=inside;
+      mat.envMapIntensity=m.surface==='floor'?1.16:.8;
+    }
+    if(m.surface==='path'||m.surface==='monolith')mat.envMap=outside;
+  }
+  for(const {obj,data,vanity} of fixtures){
+    obj.material.envMap=vanity?mirrors.get(data.zone):inside;
+    obj.material.envMapIntensity=vanity?.70:.68;
+  }
+  const planar=reflections(renderer,scene,mobile);
+  const contact=contacts(renderer,scene,mobile);
+  await planar.prepare(camera);
+  await renderer.compileAsync(scene,camera);
+  progress(95);
+  // Only allocate geometry for an applied finish. A patch inherits the parent
+  // transform (including assembly motion) and its baked lighting coordinates.
+  function removePatch(item){
+    if(!item.patch)return;
+    item.patch.removeFromParent();
+    item.patch.geometry.dispose();
+    for(const map of [item.mat.map,item.mat.normalMap,item.mat.roughnessMap])map?.dispose();
+    item.mat.dispose();
+    item.patch=item.mat=item.override=null;
+  }
+  async function addPatch(item,tile,serial){
+    const parent=item.entry.mesh,source=parent.material;
+    const mat=new T.MeshStandardMaterial({
+      name:'Surface finish',lightMap:source.lightMap,envMap:source.envMap||inside,
+      envMapIntensity:2.35,polygonOffset:true,
+      polygonOffsetFactor:-1,polygonOffsetUnits:-2
+    });
+    await look.assign(mat,{name:mat.name,baked:true,catalogue:tile.id},false,false);
+    if(dusk)shadeMaterial(mat);
+    lighting.attach(mat,'glaze');
+    if(serial!==item.version){mat.dispose();return false;}
+    const geometry=patchGeometry(item.entry,item.plane);
+    const patch=new T.Mesh(geometry,mat);
+    patch.receiveShadow=true;
+    patch.renderOrder=1;
+    item.mat=mat;
+    item.color=new T.Color();
+    item.joints=tileJoints(mat,true);
+    reveals.attach(mat);
+    item.patch=patch;
+    mat.userData.floorReflection=source.userData.floorReflection;
+    // Reflection passes already hide the parent and its children together.
+    planar.attach(patch,false);
+    contact.attach(patch);
+    parent.add(patch);
+    return true;
+  }
+  // Share a 2K print across matching surfaces without retaining every previous
+  // preview in the long-lived texture cache.
+  function print(id){
+    const original=cache.get(tilePrint(id));
+    if(original)return original.clone();
+    for(const item of surfaces.values()){
+      if(item.mat?.map?.name===id)return item.mat.map.clone();
+    }
+    return maps(tilePrint(id));
+  }
+  async function finish(key,tile,rotate,animation=null){
+    const item=surfaces.get(key);
+    if(!item)throw Error('Surface missing '+key);
+    const serial=++item.version;
+    reveals.settle(item);
+    if(!tile&&item.entry){
+      if(animation&&item.patch)reveals.start(item,camera,animation.origin,null,()=>removePatch(item),true);
+      else removePatch(item);
+      return true;
+    }
+    let next=item.original,detail=item.detail;
+    if(tile){
+      const [color,scan]=await Promise.all([
+        print(tile.id),look.relief({catalogue:tile.id})
+      ]);
+      next=color;
+      if(serial===item.version&&item.entry&&!item.mat)await addPatch(item,tile,serial);
+      if(serial!==item.version){next.dispose();return false;}
+      next.name=tile.id;
+      next.repeat.setScalar(1/(tile.span*item.data.scale));
+      next.rotation=rotate?Math.PI/2:0;
+      next.center.set(.5,.5);
+      detail={...scan,normal:scan.normal.clone(),rough:scan.rough.clone()};
+      for(const map of [detail.normal,detail.rough]){
+        map.repeat.copy(next.repeat);
+        map.center.copy(next.center);
+        map.rotation=next.rotation;
+      }
+    }
+    const old=item.mat.map,override=item.override;
+    const previous=old&&{map:old,normal:item.mat.normalMap,rough:item.mat.roughnessMap};
+    item.override=tile?detail:null;
+    const hadDetail=!!item.mat.normalMap;
+    if(!detail){
+      item.mat.normalMap=null;
+      item.mat.roughnessMap=null;
+    }else look.setMaps(item.mat,detail);
+    if(hadDetail!==!!detail)item.mat.needsUpdate=true;
+    item.joints.value=!!(tile||item.data.catalogue);
+    item.mat.map=next;
+    item.mat.color.copy(item.color);
+    if(tile)item.mat.color.setRGB(.97,.95,.91);
+    item.mat.roughness=tile?glazedRoughness(tile):item.data.rough;
+    const release=()=>{
+      if(old&&old!==item.original)old.dispose();
+      if(override){override.normal.dispose();override.rough.dispose();}
+    };
+    if(animation)reveals.start(item,camera,animation.origin,previous,release);
+    else release();
+    return true;
+  }
+  // Compare in place, retaining the live edits and their GPU textures.
+  const revert=[];
+  function originals(on){
+    if(!on){for(const undo of revert.splice(0))undo();return;}
+    if(revert.length)return;
+    reveals.update(0,true);
+    for(const item of surfaces.values()){
+      if(item.patch){
+        const patch=item.patch;
+        patch.visible=false;
+        revert.push(()=>patch.visible=true);
+      }else if(item.override){
+        const {mat,detail}=item;
+        const {map,normalMap,roughnessMap,roughness}=mat;
+        const scale=mat.normalScale.clone(),color=mat.color.clone();
+        mat.map=item.original;
+        mat.normalMap=mat.roughnessMap=null;
+        look.setMaps(mat,detail);
+        mat.color.copy(item.color);
+        mat.roughness=item.data.rough;
+        const changed=!!normalMap!==!!mat.normalMap;
+        if(changed)mat.needsUpdate=true;
+        revert.push(()=>{
+          Object.assign(mat,{map,normalMap,roughnessMap,roughness});
+          mat.normalScale.copy(scale);
+          mat.color.copy(color);
+          if(changed)mat.needsUpdate=true;
+        });
+      }
+    }
+  }
+  function dispose(){
+    reveals.update(0,true);
+    lighting.dispose();
+    planar.dispose();
+    contact.dispose();
+    edges.dispose();
+    for(const probe of probes)probe.dispose();
+    renderer.dispose();
+    renderer.forceContextLoss();
+  }
+  return {draw,ripple,resize,pick,restore:picker.restore,finish,evening,originals,updateReveals:reveals.update,
+    dispose,surfaces,poses,chapters:meta.chapters};
+}
+
+function carGlass(shader){
+  shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+    float angle=clamp(abs(dot(normalize(vViewPosition),normal)),0.,1.);
+    float reflectance=.043+.957*pow(1.-angle,5.);
+    diffuseColor.a=mix(opacity,.97,reflectance);
+    #include <opaque_fragment>`);
+}

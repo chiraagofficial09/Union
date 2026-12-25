@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#171719">
+  <meta name="description" content="Explore the Union Ceramic villa. Choose a short or long tour and try different tiles on the walls and floors.">
+  <title>Union Ceramic Villa · Palm Court</title>
+  <link rel="stylesheet" href="villa.css">
+  <link rel="icon" href="brand/union-icon.svg" type="image/svg+xml">
+</head>
+<body>
+  <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6"/></symbol>
+    <symbol id="orient" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="1.5"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="choose" viewBox="0 0 24 24"><path d="m7 9 5-5 5 5M7 15l5 5 5-5"/></symbol>
+    <symbol id="turn" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-3-6.25L20 8M20 3v5h-5"/></symbol>
+  </svg>
+  <main>
+    <canvas id="villa" aria-label="Interactive 3D villa. Scroll to walk, drag to look around, click a wall or tile to change its finish."></canvas>
+    <div class="shade"></div>
+    <div id="pickMark" aria-hidden="true"></div>
+    <header>
+      <img class="wordmark" src="brand/union.svg" alt="Union Ceramic">
+      <nav aria-label="View options">
+        <div id="tour" class="glass" role="group" aria-label="Choose tour">
+          <button id="short" aria-label="Short Tour" title="Short Tour · 9 stops" aria-pressed="true">Short<span> Tour</span></button>
+          <button id="long" aria-label="Long Tour" title="Long Tour · 23 stops" aria-pressed="false">Long<span> Tour</span></button>
+        </div>
+        <button id="play" class="circle glass" title="Play tour" aria-label="Play tour" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="start" d="M6 4.7Q6 3 7.6 3.9L20 11Q21.7 12 20 13L7.6 20.1Q6 21 6 19.3Z"/><path class="pause" d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg>
+          <svg class="progress" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22.5" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/></svg>
+        </button>
+        <button class="circle glass" id="tools" popovertarget="options" aria-label="Villa options" title="Villa options"><svg viewBox="0 0 24 24"><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg></button>
+        <button id="fullscreen" class="circle glass" aria-label="Full screen" title="Full screen"><svg><use href="#expand"/></svg></button>
+      </nav>
+    </header>
+    <aside id="options" class="glass" popover aria-label="Villa options">
+      <button id="evening" aria-pressed="false">Switch to evening</button>
+      <button id="before" disabled>Show original tiles</button>
+      <button id="capture">Download room image</button>
+    </aside>
+    <button id="after" class="glass" hidden>Original tiles · Show my design</button>
+    <div id="confirmation" role="status" hidden></div>
+    <footer>
+      <h1>
+        <button id="room" popovertarget="roomPicker" title="Choose a room">
+          <span id="title">Entrance garden</span>
+          <span class="disclosure glass"><svg><use href="#choose"/></svg></span>
+        </button>
+      </h1>
+      <div class="actions">
+        <button class="circle glass" id="home" title="Reset view" aria-label="Reset view"><svg><use href="#orient"/></svg></button>
+        <div id="details" class="glass" role="status" hidden>
+          <span>Loading full villa</span>
+          <button hidden>Retry</button>
+        </div>
+        <button id="edit" aria-label="Change tiles" aria-expanded="false" aria-controls="studio"><span id="sample"></span><span class="edit-label"><span>Change </span>tiles</span></button>
+      </div>
+    </footer>
+    <section id="roomPicker" class="glass" popover aria-label="Choose a room">
+      <nav id="rooms" aria-label="Rooms"></nav>
+      <p id="guide">Scroll to walk · Drag to look around</p>
+    </section>
+    <aside id="studio" class="glass" hidden aria-label="Change tiles">
+      <div class="row">
+        <h2>Surfaces</h2>
+        <span id="scope" hidden>Whole surface</span>
+        <button id="done" class="circle" aria-label="Close tile selection"><svg><use href="#cross"/></svg></button>
+      </div>
+      <div id="areas" aria-label="Surface"></div>
+      <div id="choice" aria-live="polite"></div>
+      <div id="designs"></div>
+      <div class="row">
+        <button id="reset">Original finish</button>
+        <button id="rotate"><svg><use href="#turn"/></svg> Rotate 90°</button>
+      </div>
+    </aside>
+    <div id="loading" role="status">
+      <img class="wordmark" src="brand/union.svg" alt="Union Ceramic">
+      <span id="message">Opening the villa</span><progress max="100" value="0"></progress>
+      <button id="chooseFiles" hidden>Choose assets folder</button>
+      <input id="folder" type="file" webkitdirectory multiple hidden>
+      <button id="retry" hidden>Retry tour</button>
+    </div>
+  </main>
+  <script src="js/start.js"></script>
+</body>
+</html>

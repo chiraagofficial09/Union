@@ -1,0 +1,45 @@
+UNION CERAMIC VILLA
+Palm Court | Live 3D
+
+ગુજરાતી
+
+1. ZIP પર Extract All કરો. અંદરની ફાઇલો અને ફોલ્ડર સાથે રાખો.
+2. Windows પર Start Villa.cmd ખોલો. ટૂર ચાલતી હોય ત્યાં સુધી તેની વિન્ડો ખુલ્લી રાખો.
+3. જો બ્રાઉઝરમાં Choose assets folder દેખાય તો આ જ ફોલ્ડરની અંદરનું assets પસંદ કરો.
+   આ રીતે Chrome અથવા Edge માં index.html ખોલીને પણ ચલાવી શકાય છે.
+   પસંદ કરેલી ફાઇલો તમારા ડિવાઇસ પર જ રહે છે. ઇન્ટરનેટની જરૂર નથી.
+4. Short Tour (9 સ્ટોપ) અથવા Long Tour (23 સ્ટોપ) પસંદ કરીને ▶ દબાવો.
+   ચાલવા માટે સ્ક્રોલ કરો. દિશા બદલવા ડ્રૅગ કરો. રૂમ બદલવા નીચે રૂમના નામ પર ક્લિક કરો.
+5. Change tiles ખોલો, સપાટી પસંદ કરો અને ટાઇલ પર ક્લિક કરો.
+   ટાઇલ ફેરવવા Rotate 90° અને મૂળ ટાઇલ માટે Original finish દબાવો.
+
+DESKTOP
+
+Extract the complete ZIP first. Use a current WebGL 2 browser with hardware acceleration.
+On Windows, double-click Start Villa.cmd. With Node.js installed, it starts the local viewer
+and opens the browser. Close the command window to stop the viewer.
+Without Node.js, open index.html in Chrome or Edge and select the included assets folder
+when prompted. The browser may call this an upload. All reading happens on your device.
+
+CONTROLS
+
+Choose Short Tour (9 stops) or Long Tour (23 stops), then press Play or Pause.
+Scroll or swipe to travel. Drag to look around. Click the room name to jump to another stop.
+At the balcony, pressing Play walks back to the entrance. Use Home or End to travel to either end.
+Select a surface directly or use Change tiles. On phones, swipe along the tile row for more designs.
+Use Rotate 90° to turn an applied tile or Original finish to reset the selected surface.
+The options menu switches lighting, compares original tiles and saves a room image.
+Your tile choices are stored in this browser when local storage is enabled.
+
+HOSTING AND EDITING
+
+Serve index.html, villa.css, brand/, js/ and assets/ together from the same folder.
+Keep the licenses/ notices with any distribution. No dependency installation or build is
+needed to run the villa. The launcher and serve.cjs are for desktop use only.
+To preview edits, run node serve.cjs and open the local address it prints.
+
+The hosted player loads js/palm-live.js and its source modules directly.
+js/engine.js includes Three.js, GLTFLoader, Reflector and MeshoptDecoder.
+js/offline.js is the classic-script build for opening a local file. After editing the player
+modules, refresh that copy with a locally installed Rolldown CLI from the villa folder.
+    rolldown js/palm-live.js --format iife --file js/offline.js
