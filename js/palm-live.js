@@ -461,7 +461,8 @@ function fail(error){
   $('#loading').hidden=false;
   $('#retry').hidden=false;
   $('progress').hidden=true;
-  $('#message').textContent='Could not open the 3D villa. Check the extracted files and enable graphics acceleration in your browser.';
+  const detail=error?.message?` (${String(error.message).slice(0,140)})`:'';
+  $('#message').textContent='Could not open the 3D villa. Check the extracted files and enable graphics acceleration in your browser.'+detail;
 }
 canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fail(Error('Graphics context lost'));});
 canvas.addEventListener('webglcontextrestored',()=>location.reload());

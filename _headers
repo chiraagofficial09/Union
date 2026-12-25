@@ -1,0 +1,22 @@
+/assets/*
+  Cache-Control: public, max-age=604800
+  X-Content-Type-Options: nosniff
+
+/assets/*.glb
+  Content-Type: model/gltf-binary
+
+/brand/*
+  Cache-Control: public, max-age=604800
+  X-Content-Type-Options: nosniff
+
+/js/*
+  Cache-Control: public, max-age=300
+  X-Content-Type-Options: nosniff
+
+/index.html
+  Cache-Control: no-cache
+  X-Content-Type-Options: nosniff
+
+/villa.css
+  Cache-Control: public, max-age=300
+  X-Content-Type-Options: nosniff

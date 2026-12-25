@@ -49,19 +49,44 @@ export async function createLive(canvas,progress,meta){
   const gltf=new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder);
   const look=daylight(loader,aniso,scans);
   const details=[];
-  const geometry=gltf.loadAsync(asset('villa.glb'));
-  const geometry2=gltf.loadAsync(asset('villa-part2.glb'));
+  const fetchGlb=async name=>{
+    const key=asset(name);
+    if(window.villaFiles){
+      const file=window.villaFiles.get(key);
+      if(!file)throw Error('Missing file '+key);
+      return await file.arrayBuffer();
+    }
+    const url=assetURL(key);
+    for(let attempt=0;attempt<2;attempt++){
+      try{
+        const res=await fetch(url);
+        if(res.ok)return await res.arrayBuffer();
+        const err=Error(`Failed to load ${name} (HTTP ${res.status})`);
+        if(res.status<500||attempt===1)throw err;
+      }catch(err){
+        if(attempt===1||/HTTP 4\d\d/.test(err.message))throw err;
+      }
+    }
+  };
+  const geometry=fetchGlb('villa.glb');
+  const geometry2=fetchGlb('villa-part2.glb');
   let loaded=0;
-  const [model,model2,light,sky,rooms,plants]=await Promise.all([
+  let [buf1,buf2,light,sky,rooms,plants]=await Promise.all([
     geometry,geometry2,loader.loadAsync(asset('sky-light.webp')),loader.loadAsync('models/sky/bay_sky_equirect.webp'),
     loader.loadAsync(asset('room-light.webp')),gltf.loadAsync(asset('planting.glb')),
     ...names.map(async name=>{
       const texture=await maps(/^(tiles|models)\//.test(name)?name:asset(name));
       cache.set(name,texture);
-      progress(5+70*(++loaded/names.length));
+      progress(5+65*(++loaded/names.length));
     })
   ]);
+  const model=await gltf.parseAsync(buf1,'');
+  buf1=null;
+  progress(73);
+  const model2=await gltf.parseAsync(buf2,'');
+  buf2=null;
   model.scene.add(...model2.scene.children);
+  progress(76);
   for(const t of [light,rooms]){
     t.channel=1;
     t.flipY=false;
@@ -89,8 +114,8 @@ export async function createLive(canvas,progress,meta){
     scene.add(light,light.target);
     sun.push({light,intensity,color});
   }
-  daylightSource(0xffe3bb,7.24,[10,15,-35],[0,0,-7],mobile?2048:3584,3.1,20,.012);
-  daylightSource(0xfff3df,3.27,[17,18,20],[0,0,-7],mobile?1024:2048,5.1,21,.018);
+  daylightSource(0xffe3bb,7.24,[10,15,-35],[0,0,-7],mobile?1536:2048,3.1,20,.012);
+  daylightSource(0xfff3df,3.27,[17,18,20],[0,0,-7],1024,5.1,21,.018);
   const dome=new T.HemisphereLight(0xddeaff,0xcfab81,.74);
   scene.add(dome);
   const fill=new T.PointLight(0xffefd4,4.8,10);
@@ -262,9 +287,10 @@ export async function createLive(canvas,progress,meta){
   const limit=Math.min(renderer.capabilities.maxTextureSize,renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE));
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight;
-    // Supersample on desktop, including displays below UHD. A phone uses
-    // its own physical pixel grid to stay within its graphics memory.
-    const ratio=Math.min(mobile?devicePixelRatio:Infinity,width/w,(w>h?height:width)/h,limit/Math.max(w,h),Math.sqrt(9216000/(w*h)));
+    if(!w||!h)return;
+    // Render at native resolution (capped at 2x) for fast framing and lower GPU memory.
+    const dpr=Math.min(devicePixelRatio||1,2);
+    const ratio=Math.min(dpr,width/w,(w>h?height:width)/h,limit/Math.max(w,h),Math.sqrt(9216000/(w*h)));
     renderer.setSize(Math.round(w*ratio),Math.round(h*ratio),false);
     camera.aspect=w/h;
   }
@@ -297,7 +323,7 @@ export async function createLive(canvas,progress,meta){
     // Each capture renders six faces. Give the entrance controls a frame
     // between captures instead of queuing all sixty renders in one task.
     await new Promise(resolve=>requestAnimationFrame(resolve));
-    const cube=new T.WebGLCubeRenderTarget(256,{type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType});
+    const cube=new T.WebGLCubeRenderTarget(128,{type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType});
     const viewer=new T.CubeCamera(.06,110,cube);
     viewer.position.set(x,y,z);
     viewer.update(renderer,scene);
