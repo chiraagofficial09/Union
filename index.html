@@ -79,12 +79,28 @@
         <button id="rotate"><svg><use href="#turn"/></svg> Rotate 90°</button>
       </div>
     </aside>
-    <div id="loading" role="status">
-      <img class="wordmark" src="brand/union.svg" alt="Union Ceramic">
-      <span id="message">Opening the villa</span><progress max="100" value="0"></progress>
-      <button id="chooseFiles" hidden>Choose assets folder</button>
-      <input id="folder" type="file" webkitdirectory multiple hidden>
-      <button id="retry" hidden>Retry tour</button>
+    <div id="loading" role="status" aria-live="polite">
+      <div class="loader-bg" aria-hidden="true"></div>
+      <div class="loader-card">
+        <div class="loader-emblem">
+          <svg class="loader-ring" viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="ring-track" cx="60" cy="60" r="56"/>
+            <circle class="ring-arc" cx="60" cy="60" r="56" pathLength="100"/>
+          </svg>
+          <img class="loader-icon" src="brand/union-icon.svg" alt="">
+        </div>
+        <img class="wordmark" src="brand/union.svg" alt="Union Ceramic">
+        <p class="loader-eyebrow">Palm Court · Live 3D Villa</p>
+        <div class="loader-bar" aria-hidden="true"><div class="loader-fill"></div></div>
+        <div class="loader-meta">
+          <span id="message">Preparing the villa</span>
+          <span id="percent">0%</span>
+        </div>
+        <progress max="100" value="0" class="sr-only"></progress>
+        <button id="chooseFiles" hidden>Choose assets folder</button>
+        <input id="folder" type="file" webkitdirectory multiple hidden>
+        <button id="retry" hidden>Retry tour</button>
+      </div>
     </div>
   </main>
   <script src="js/start.js"></script>

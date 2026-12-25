@@ -50,20 +50,56 @@ export async function createLive(canvas,progress,meta){
   const gltf=new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder);
   const look=daylight(loader,aniso,scans);
   const details=[];
+  const glbBytes=new Map();
+  let glbTotalEst=24830000;
+  const reportDownload=()=>{
+    let got=0;
+    for(const v of glbBytes.values())got+=v.loaded;
+    const texRatio=names.length?loaded/names.length:1;
+    const dlRatio=Math.min(1,got/Math.max(1,glbTotalEst));
+    progress(4+dlRatio*42+texRatio*24);
+  };
   const fetchGlb=async name=>{
     const key=asset(name);
     if(window.villaFiles){
       const file=window.villaFiles.get(key);
       if(!file)throw Error('Missing file '+key);
-      return await file.arrayBuffer();
+      const buf=await file.arrayBuffer();
+      glbBytes.set(name,{loaded:buf.byteLength,total:buf.byteLength});
+      reportDownload();
+      return buf;
     }
     const url=assetURL(key);
     for(let attempt=0;attempt<2;attempt++){
       try{
         const res=await fetch(url);
-        if(res.ok)return await res.arrayBuffer();
-        const err=Error(`Failed to load ${name} (HTTP ${res.status})`);
-        if(res.status<500||attempt===1)throw err;
+        if(!res.ok){
+          const err=Error(`Failed to load ${name} (HTTP ${res.status})`);
+          if(res.status<500||attempt===1)throw err;
+          continue;
+        }
+        const total=Number(res.headers.get('Content-Length'))||0;
+        if(!res.body?.getReader){
+          const buf=await res.arrayBuffer();
+          glbBytes.set(name,{loaded:buf.byteLength,total:buf.byteLength});
+          reportDownload();
+          return buf;
+        }
+        const reader=res.body.getReader();
+        const chunks=[];let received=0;
+        while(true){
+          const {done,value}=await reader.read();
+          if(done)break;
+          chunks.push(value);
+          received+=value.byteLength;
+          glbBytes.set(name,{loaded:received,total:total||received});
+          let est=0;for(const v of glbBytes.values())est+=v.total;
+          if(est>glbTotalEst)glbTotalEst=est;
+          reportDownload();
+        }
+        const merged=new Uint8Array(received);let off=0;
+        for(const c of chunks){merged.set(c,off);off+=c.byteLength;}
+        return merged.buffer;
       }catch(err){
         if(attempt===1||/HTTP 4\d\d/.test(err.message))throw err;
       }
@@ -78,16 +114,18 @@ export async function createLive(canvas,progress,meta){
     ...names.map(async name=>{
       const texture=await maps(/^(tiles|models)\//.test(name)?name:asset(name));
       cache.set(name,texture);
-      progress(5+65*(++loaded/names.length));
+      loaded++;
+      reportDownload();
     })
   ]);
+  progress(72);
   const model=await gltf.parseAsync(buf1,'');
   buf1=null;
-  progress(73);
+  progress(75);
   const model2=await gltf.parseAsync(buf2,'');
   buf2=null;
   model.scene.add(...model2.scene.children);
-  progress(76);
+  progress(78);
   for(const t of [light,rooms]){
     t.channel=1;
     t.flipY=false;
@@ -324,7 +362,7 @@ export async function createLive(canvas,progress,meta){
     renderer.render(scene,camera);
     if(useEdgeFilter)edges.draw();
   }
-  progress(80);
+  progress(82);
   renderer.shadowMap.needsUpdate=true;
   // Capture the actual courtyard and living room once. The reflection vector
   // still changes with the camera and material roughness while walking.
@@ -338,7 +376,7 @@ export async function createLive(canvas,progress,meta){
     viewer.position.set(x,y,z);
     viewer.update(renderer,scene);
     probes.push(cube);
-    progress(80+probes.length);
+    progress(82+probes.length*1.1);
     return cube.texture;
   }
   for(const pane of glass)pane.visible=false;

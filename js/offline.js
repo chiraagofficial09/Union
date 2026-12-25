@@ -4563,9 +4563,11 @@
 	});
 	function fail(error) {
 		console.error(error);
-		$("#loading").hidden = false;
+		const loading = $("#loading");
+		loading.hidden = false;
+		loading.classList.remove("ready");
+		loading.classList.add("error");
 		$("#retry").hidden = false;
-		$("progress").hidden = true;
 		const detail = error?.message ? ` (${String(error.message).slice(0, 140)})` : "";
 		$("#message").textContent = "Could not open the 3D villa. Check the extracted files and enable graphics acceleration in your browser." + detail;
 	}
@@ -4576,8 +4578,12 @@
 	canvas.addEventListener("webglcontextrestored", () => location.reload());
 	async function init() {
 		model = await createLive(canvas, (n) => {
-			$("progress").value = n;
-			if (n >= 80) $("#message").textContent = n < 95 ? "Preparing lights and reflections" : "Opening the villa";
+			const v = Math.min(100, Math.round(n));
+			$("#loading").style.setProperty("--progress", String(v));
+			$("progress").value = v;
+			const pct = $("#percent");
+			if (pct) pct.textContent = v + "%";
+			if (v >= 80) $("#message").textContent = v < 95 ? "Setting lights & reflections" : "Finalizing finishes";
 		});
 		shortRoute = buildRoute(model, false);
 		fullRoute = buildRoute(model, true);

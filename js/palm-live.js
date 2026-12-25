@@ -1,5 +1,4 @@
 import {createLive} from './palm-live-scene.js';
-import {createEntrance} from './palm-entrance.js';
 import {buildRoute,rooms,highlights,sharedFrames} from './palm-live-route.js';
 import {COLLECTION} from './collection.js';
 import {assetURL} from './assets.js';
@@ -460,9 +459,11 @@ addEventListener('keydown',e=>{
 });
 function fail(error){
   console.error(error);
-  $('#loading').hidden=false;
+  const loading=$('#loading');
+  loading.hidden=false;
+  loading.classList.remove('ready');
+  loading.classList.add('error');
   $('#retry').hidden=false;
-  $('progress').hidden=true;
   const detail=error?.message?` (${String(error.message).slice(0,140)})`:'';
   $('#message').textContent='Could not open the 3D villa. Check the extracted files and enable graphics acceleration in your browser.'+detail;
 }
@@ -485,8 +486,23 @@ function showEntrance(on){
   $('#tools').disabled=on;
   details.hidden=!on;
 }
+let lastPercent=0;
+function setProgress(n,text){
+  const v=Math.max(lastPercent,Math.min(100,Math.round(n)));
+  lastPercent=v;
+  const loading=$('#loading');
+  loading.style.setProperty('--progress',String(v));
+  $('progress').value=v;
+  const pct=$('#percent');
+  if(pct)pct.textContent=v+'%';
+  if(text)$('#message').textContent=text;
+}
 async function init(){
-  const meta=await fetch(assetURL('models/palm-live/villa.json')).then(r=>r.json());
+  setProgress(2,'Preparing the villa');
+  const meta=await fetch(assetURL('models/palm-live/villa.json')).then(r=>{
+    if(!r.ok)throw Error(`Failed to load villa.json (HTTP ${r.status})`);
+    return r.json();
+  });
   shortRoute=buildRoute(meta,false);
   fullRoute=buildRoute(meta,true);
   joins=sharedFrames(shortRoute,fullRoute,meta.poses.length);
@@ -494,56 +510,26 @@ async function init(){
   const full=['long','full'].includes(options.get('tour'))||(Object.hasOwn(rooms,id)&&!highlights.includes(id));
   const start=full?fullRoute:shortRoute;
   const time=start.stops.find(s=>s.id===id)?.time||0;
-  if(time<=start.timeAt(225)){
-    try{
-      entrance=await createEntrance(canvas,meta);
-    }catch(error){
-      // Older offline folders may only contain the original, complete model.
-      console.warn('Opening the complete villa directly',error);
-    }
-    if(entrance){
-      showEntrance(true);
-      setRoute(start,time);
-      paint(performance.now());
-      $('#loading').hidden=true;
-      performance.mark('villa-entrance');
-      if(options.get('timing')==='light')return;
-      // Let the first frame reach the screen before starting the large GLB.
-      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    }
-  }
-  let complete;
-  try{
-    complete=await createLive(canvas,n=>{
-      details.style.setProperty('--progress',n+'%');
-      $('progress').value=n;
-      if(n>=80)$('#message').textContent=n<95?'Preparing lights and reflections':'Opening the villa';
-    },meta);
-    await restoreFinishes(complete);
-  }catch(error){
-    if(!entrance)throw error;
-    console.error(error);
-    $('#details span').textContent='Full villa unavailable';
-    const retry=$('#details button');
-    retry.hidden=false;
-    retry.onclick=()=>location.reload();
-    return;
-  }
+  setProgress(4,'Loading architecture & rooms');
+  const complete=await createLive(canvas,n=>{
+    const label=n<70?'Loading architecture & rooms'
+      :n<82?'Assembling both floors'
+      :n<94?'Setting lights & reflections'
+      :'Finalizing finishes';
+    setProgress(n,label);
+  },meta);
+  setProgress(96,'Applying saved finishes');
+  await restoreFinishes(complete);
   model=complete;
-  if(!route)setRoute(start,time);
-  else{
-    model.resize();
-    showAreas();
-    sync();
-  }
-  if(frame)cancelAnimationFrame(frame);
-  const previous=entrance;
-  entrance=null;
-  paint(performance.now());
-  previous?.dispose();
+  setRoute(start,time);
   showEntrance(false);
-  $('#loading').hidden=true;
+  // Render the very first complete frame behind the loading curtain before fading out.
+  paint(performance.now());
+  setProgress(100,'Welcome inside');
   performance.mark('villa-full');
-  if(queuedStop!==null)jump(queuedStop);
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  const loading=$('#loading');
+  loading.classList.add('ready');
+  setTimeout(()=>{loading.hidden=true;},reduced.matches?0:700);
 }
 init().catch(fail);
