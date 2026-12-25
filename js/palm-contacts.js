@@ -49,7 +49,7 @@ export function contacts(renderer,scene,mobile){
         float angle=6.2831853*fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))));
         vec2 axis=vec2(cos(angle),sin(angle));
         float ao=0.;
-        const int COUNT=${mobile?9:15};
+        const int COUNT=${mobile?6:8};
         for(int i=0;i<COUNT;i++){
           float f=(float(i)+.5)/float(COUNT);
           vec2 uv=coord+axis*(uvRadius*(.045+.955*f*f)+pixels*1.25);
@@ -109,7 +109,7 @@ export function contacts(renderer,scene,mobile){
   scene.traverse(attach);
   function update(camera){
     renderer.getDrawingBufferSize(screen);
-    const scale=Math.min(1,(mobile?840:1600)/Math.max(screen.x,screen.y));
+    const scale=Math.min(1,(mobile?512:960)/Math.max(screen.x,screen.y));
     const w=Math.round(screen.x*scale),h=Math.round(screen.y*scale);
     normals.setSize(w,h);
     occlusion.setSize(w,h);

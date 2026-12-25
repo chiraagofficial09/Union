@@ -74,7 +74,7 @@ function applyReflection(kind,shader,uniforms){
 // selected surface. All other reflective materials use the local light probes.
 export function reflections(renderer,scene,mobile){
   const target=new Reflector(new T.PlaneGeometry(1,1),{
-    textureWidth:mobile?512:1024,textureHeight:mobile?512:1024,multisample:0,clipBias:.00004
+    textureWidth:mobile?384:768,textureHeight:mobile?384:768,multisample:0,clipBias:.00004
   });
   const reflected=target.getRenderTarget();
   const blank=new T.DataTexture(new Uint8Array([0,0,0,255]),1,1);

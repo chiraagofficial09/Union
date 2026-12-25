@@ -24,6 +24,7 @@ export async function createLive(canvas,progress,meta){
   const renderer=new T.WebGLRenderer({canvas,alpha:false,antialias:true,powerPreference:'high-performance'});
   renderer.toneMapping=T.AgXToneMapping;
   const edges=edgeFilter(renderer);
+  const useEdgeFilter=false; // Hardware MSAA is active; copyFramebufferToTexture stalls every frame.
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.type=T.PCFShadowMap;
   renderer.shadowMap.autoUpdate=false;
@@ -288,8 +289,8 @@ export async function createLive(canvas,progress,meta){
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight;
     if(!w||!h)return;
-    // Render at native resolution (capped at 2x) for fast framing and lower GPU memory.
-    const dpr=Math.min(devicePixelRatio||1,2);
+    // Cap pixel ratio at 1.5x for locked 60 FPS and lower GPU memory on HiDPI displays.
+    const dpr=Math.min(devicePixelRatio||1,1.5);
     const ratio=Math.min(dpr,width/w,(w>h?height:width)/h,limit/Math.max(w,h),Math.sqrt(9216000/(w*h)));
     renderer.setSize(Math.round(w*ratio),Math.round(h*ratio),false);
     camera.aspect=w/h;
@@ -304,7 +305,7 @@ export async function createLive(canvas,progress,meta){
     contact.update(camera);
     contact.active.value=true;
     renderer.render(scene,camera);
-    edges.draw();
+    if(useEdgeFilter)edges.draw();
     return planar.poolVisible(camera);
   }
   // The room and camera are still. Keep the previous reflection and contact
@@ -312,18 +313,18 @@ export async function createLive(canvas,progress,meta){
   function ripple(now){
     look.poolTime.value=now*.001;
     renderer.render(scene,camera);
-    edges.draw();
+    if(useEdgeFilter)edges.draw();
   }
   progress(80);
   renderer.shadowMap.needsUpdate=true;
   // Capture the actual courtyard and living room once. The reflection vector
   // still changes with the camera and material roughness while walking.
   const probes=[];
-  async function probe(x,y,z){
+  async function probe(x,y,z,size=128){
     // Each capture renders six faces. Give the entrance controls a frame
     // between captures instead of queuing all sixty renders in one task.
     await new Promise(resolve=>requestAnimationFrame(resolve));
-    const cube=new T.WebGLCubeRenderTarget(128,{type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType});
+    const cube=new T.WebGLCubeRenderTarget(size,{type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType});
     const viewer=new T.CubeCamera(.06,110,cube);
     viewer.position.set(x,y,z);
     viewer.update(renderer,scene);
@@ -332,23 +333,23 @@ export async function createLive(canvas,progress,meta){
     return cube.texture;
   }
   for(const pane of glass)pane.visible=false;
-  const outside=await probe(-1,2.9,1.5);
-  const pool=await probe(0,.38,-18.75);
-  const inside=await probe(-1,1.6,-9.5);
-  const upstairs=await probe(-6.25,5.2,-9.2);
-  const dining=await probe(-6.31,1.51,-11.12);
+  const outside=await probe(-1,2.9,1.5,128);
+  const pool=await probe(0,.38,-18.75,128);
+  const inside=await probe(-1,1.6,-9.5,128);
+  const upstairs=await probe(-6.25,5.2,-9.2,128);
+  const dining=await probe(-6.31,1.51,-11.12,64);
   // The mirrors need a view inside the room, away from the outdoor sky.
   const mirrors=new Map();
   for(const [zone,room] of Object.entries({primary:'bath2',guest:'bath1',suites:'bath3',house:'powder'})){
     const [x,y,z]=poses[meta.chapters.find(c=>c.id===room).frame];
-    mirrors.set(zone,await probe(x,z,-y));
+    mirrors.set(zone,await probe(x,z,-y,64));
   }
   for(const pane of glass)pane.visible=true;
   for(const mat of kitchen.values())mat.envMap=dining;
   // Capture the canopy strips, palms and driveway at bonnet height without
   // reflecting the car back onto its own paint.
   for(const obj of garage)obj.visible=false;
-  const carport=await probe(-7.42,1.14,-1.32);
+  const carport=await probe(-7.42,1.14,-1.32,64);
   for(const obj of garage){
     obj.visible=true;
     obj.material.envMap=carport;

@@ -798,7 +798,7 @@
         float angle=6.2831853*fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))));
         vec2 axis=vec2(cos(angle),sin(angle));
         float ao=0.;
-        const int COUNT=${mobile ? 9 : 15};
+        const int COUNT=${mobile ? 6 : 8};
         for(int i=0;i<COUNT;i++){
           float f=(float(i)+.5)/float(COUNT);
           vec2 uv=coord+axis*(uvRadius*(.045+.955*f*f)+pixels*1.25);
@@ -858,7 +858,7 @@
 		scene.traverse(attach);
 		function update(camera) {
 			renderer.getDrawingBufferSize(screen);
-			const scale = Math.min(1, (mobile ? 840 : 1600) / Math.max(screen.x, screen.y));
+			const scale = Math.min(1, (mobile ? 512 : 960) / Math.max(screen.x, screen.y));
 			const w = Math.round(screen.x * scale), h = Math.round(screen.y * scale);
 			normals.setSize(w, h);
 			occlusion.setSize(w, h);
@@ -1058,8 +1058,8 @@
 	}
 	function reflections(renderer, scene, mobile) {
 		const target = new Reflector(new T$4.PlaneGeometry(1, 1), {
-			textureWidth: mobile ? 512 : 1024,
-			textureHeight: mobile ? 512 : 1024,
+			textureWidth: mobile ? 384 : 768,
+			textureHeight: mobile ? 384 : 768,
 			multisample: 0,
 			clipBias: 4e-5
 		});
@@ -2428,7 +2428,7 @@
 		function resize() {
 			const w = canvas.clientWidth, h = canvas.clientHeight;
 			if (!w || !h) return;
-			const dpr = Math.min(devicePixelRatio || 1, 2);
+			const dpr = Math.min(devicePixelRatio || 1, 1.5);
 			const ratio = Math.min(dpr, width / w, (w > h ? height : width) / h, limit / Math.max(w, h), Math.sqrt(9216e3 / (w * h)));
 			renderer.setSize(Math.round(w * ratio), Math.round(h * ratio), false);
 			camera.aspect = w / h;
@@ -2446,19 +2446,17 @@
 			contact.update(camera);
 			contact.active.value = true;
 			renderer.render(scene, camera);
-			edges.draw();
 			return planar.poolVisible(camera);
 		}
 		function ripple(now) {
 			look.poolTime.value = now * .001;
 			renderer.render(scene, camera);
-			edges.draw();
 		}
 		progress(80);
 		renderer.shadowMap.needsUpdate = true;
 		const probes = [];
-		function probe(x, y, z) {
-			const cube = new T.WebGLCubeRenderTarget(128, { type: renderer.extensions.has("EXT_color_buffer_float") ? T.HalfFloatType : T.UnsignedByteType });
+		function probe(x, y, z, size = 128) {
+			const cube = new T.WebGLCubeRenderTarget(size, { type: renderer.extensions.has("EXT_color_buffer_float") ? T.HalfFloatType : T.UnsignedByteType });
 			const viewer = new T.CubeCamera(.06, 110, cube);
 			viewer.position.set(x, y, z);
 			viewer.update(renderer, scene);
@@ -2466,11 +2464,11 @@
 			return cube.texture;
 		}
 		for (const pane of glass) pane.visible = false;
-		const outside = probe(-1, 2.9, 1.5);
-		const pool = probe(0, .38, -18.75);
-		const inside = probe(-1, 1.6, -9.5);
-		const upstairs = probe(-6.25, 5.2, -9.2);
-		const dining = probe(-6.31, 1.51, -11.12);
+		const outside = probe(-1, 2.9, 1.5, 128);
+		const pool = probe(0, .38, -18.75, 128);
+		const inside = probe(-1, 1.6, -9.5, 128);
+		const upstairs = probe(-6.25, 5.2, -9.2, 128);
+		const dining = probe(-6.31, 1.51, -11.12, 64);
 		const mirrors = /* @__PURE__ */ new Map();
 		for (const [zone, room] of Object.entries({
 			primary: "bath2",
@@ -2479,12 +2477,12 @@
 			house: "powder"
 		})) {
 			const [x, y, z] = poses[meta.chapters.find((c) => c.id === room).frame];
-			mirrors.set(zone, probe(x, z, -y));
+			mirrors.set(zone, probe(x, z, -y, 64));
 		}
 		for (const pane of glass) pane.visible = true;
 		for (const mat of kitchen.values()) mat.envMap = dining;
 		for (const obj of garage) obj.visible = false;
-		const carport = probe(-7.42, 1.14, -1.32);
+		const carport = probe(-7.42, 1.14, -1.32, 64);
 		for (const obj of garage) {
 			obj.visible = true;
 			obj.material.envMap = carport;
