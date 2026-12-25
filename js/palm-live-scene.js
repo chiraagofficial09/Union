@@ -50,9 +50,10 @@ export async function createLive(canvas,progress,meta){
   const look=daylight(loader,aniso,scans);
   const details=[];
   const geometry=gltf.loadAsync(asset('villa.glb'));
+  const geometry2=gltf.loadAsync(asset('villa-part2.glb'));
   let loaded=0;
-  const [model,light,sky,rooms,plants]=await Promise.all([
-    geometry,loader.loadAsync(asset('sky-light.webp')),loader.loadAsync('models/sky/bay_sky_equirect.webp'),
+  const [model,model2,light,sky,rooms,plants]=await Promise.all([
+    geometry,geometry2,loader.loadAsync(asset('sky-light.webp')),loader.loadAsync('models/sky/bay_sky_equirect.webp'),
     loader.loadAsync(asset('room-light.webp')),gltf.loadAsync(asset('planting.glb')),
     ...names.map(async name=>{
       const texture=await maps(/^(tiles|models)\//.test(name)?name:asset(name));
@@ -60,6 +61,7 @@ export async function createLive(canvas,progress,meta){
       progress(5+70*(++loaded/names.length));
     })
   ]);
+  model.scene.add(...model2.scene.children);
   for(const t of [light,rooms]){
     t.channel=1;
     t.flipY=false;
