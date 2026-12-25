@@ -498,7 +498,7 @@ function setProgress(n,text){
   if(text)$('#message').textContent=text;
 }
 async function init(){
-  setProgress(2,'Preparing the villa');
+  setProgress(2,'Preparing your villa');
   const meta=await fetch(assetURL('models/palm-live/villa.json')).then(r=>{
     if(!r.ok)throw Error(`Failed to load villa.json (HTTP ${r.status})`);
     return r.json();
@@ -510,12 +510,13 @@ async function init(){
   const full=['long','full'].includes(options.get('tour'))||(Object.hasOwn(rooms,id)&&!highlights.includes(id));
   const start=full?fullRoute:shortRoute;
   const time=start.stops.find(s=>s.id===id)?.time||0;
-  setProgress(4,'Loading architecture & rooms');
+  setProgress(4,'Downloading full 3D architecture');
   const complete=await createLive(canvas,n=>{
-    const label=n<70?'Loading architecture & rooms'
+    const label=n<48?'Downloading full 3D architecture'
+      :n<72?'Loading marble, stone & finishes'
       :n<82?'Assembling both floors'
-      :n<94?'Setting lights & reflections'
-      :'Finalizing finishes';
+      :n<94?'Crafting daylight & reflections'
+      :'Perfecting every surface';
     setProgress(n,label);
   },meta);
   setProgress(96,'Applying saved finishes');
@@ -530,6 +531,6 @@ async function init(){
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   const loading=$('#loading');
   loading.classList.add('ready');
-  setTimeout(()=>{loading.hidden=true;},reduced.matches?0:700);
+  setTimeout(()=>{loading.hidden=true;},reduced.matches?0:800);
 }
 init().catch(fail);

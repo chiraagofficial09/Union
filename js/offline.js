@@ -4583,7 +4583,13 @@
 			$("progress").value = v;
 			const pct = $("#percent");
 			if (pct) pct.textContent = v + "%";
-			if (v >= 80) $("#message").textContent = v < 95 ? "Setting lights & reflections" : "Finalizing finishes";
+			const label = v < 48 ? "Downloading full 3D architecture"
+				: v < 72 ? "Loading marble, stone & finishes"
+				: v < 82 ? "Assembling both floors"
+				: v < 94 ? "Crafting daylight & reflections"
+				: v < 100 ? "Perfecting every surface"
+				: "Welcome inside";
+			$("#message").textContent = label;
 		});
 		shortRoute = buildRoute(model, false);
 		fullRoute = buildRoute(model, true);
