@@ -33,11 +33,8 @@ export async function createLive(canvas,progress,meta){
   const {poses}=meta;
   const materials=meta.materials.map(startingMaterial);
   // The original car scans (.003/.004) and roadside palms (.009) are absent from the pack.
-  // Defer upper-floor-only prints until villa-upper.glb is requested (saves startup bandwidth on mobile).
-  const deferredPrints=new Set(['print-7.webp','print-23.webp']);
   const names=[...new Set(materials.filter(m=>m.texture&&!excludedTree(m.name)&&
     !/^Material_0\.00[349]$/.test(m.name)).map(surfacePrint))];
-  const coreNames=names.filter(n=>!deferredPrints.has(n));
   const manager=new T.LoadingManager();
   manager.setURLModifier(assetURL);
   const cache=new Map(),loader=new T.TextureLoader(manager);
@@ -73,18 +70,23 @@ export async function createLive(canvas,progress,meta){
     }
   };
   const geometry=fetchGlb('villa.glb');
+  const geometry2=fetchGlb('villa-upper.glb');
   let loaded=0;
-  let [buf1,light,sky,rooms,plants]=await Promise.all([
-    geometry,loader.loadAsync(asset('sky-light.webp')),loader.loadAsync('models/sky/bay_sky_equirect.webp'),
+  let [buf1,buf2,light,sky,rooms,plants]=await Promise.all([
+    geometry,geometry2,loader.loadAsync(asset('sky-light.webp')),loader.loadAsync('models/sky/bay_sky_equirect.webp'),
     loader.loadAsync(asset('room-light.webp')),gltf.loadAsync(asset('planting.glb')),
-    ...coreNames.map(async name=>{
+    ...names.map(async name=>{
       const texture=await maps(/^(tiles|models)\//.test(name)?name:asset(name));
       cache.set(name,texture);
-      progress(5+68*(++loaded/coreNames.length));
+      progress(5+65*(++loaded/names.length));
     })
   ]);
   const model=await gltf.parseAsync(buf1,'');
   buf1=null;
+  progress(73);
+  const model2=await gltf.parseAsync(buf2,'');
+  buf2=null;
+  model.scene.add(...model2.scene.children);
   progress(76);
   for(const t of [light,rooms]){
     t.channel=1;
@@ -343,11 +345,11 @@ export async function createLive(canvas,progress,meta){
   const outside=await probe(-1,2.9,1.5,128);
   const pool=await probe(0,.38,-18.75,128);
   const inside=await probe(-1,1.6,-9.5,128);
-  let upstairs=null;
+  const upstairs=await probe(-6.25,5.2,-9.2,128);
   const dining=await probe(-6.31,1.51,-11.12,64);
-  // Ground-floor mirrors capture now; upper-floor probes run lazily with villa-upper.glb.
+  // The mirrors need a view inside the room, away from the outdoor sky.
   const mirrors=new Map();
-  for(const [zone,room] of Object.entries({guest:'bath1',house:'powder'})){
+  for(const [zone,room] of Object.entries({primary:'bath2',guest:'bath1',suites:'bath3',house:'powder'})){
     const [x,y,z]=poses[meta.chapters.find(c=>c.id===room).frame];
     mirrors.set(zone,await probe(x,z,-y,64));
   }
@@ -522,54 +524,6 @@ export async function createLive(canvas,progress,meta){
       }
     }
   }
-  let upperLoaded=false,upperTask=null;
-  async function loadUpper(){
-    if(upperLoaded)return [];
-    if(upperTask)return upperTask;
-    upperTask=(async()=>{
-      const missing=names.filter(n=>!cache.has(n));
-      let [upperBuf]=await Promise.all([
-        fetchGlb('villa-upper.glb'),
-        ...missing.map(async name=>{
-          const tex=await maps(/^(tiles|models)\//.test(name)?name:asset(name));
-          cache.set(name,tex);
-        })
-      ]);
-      const upperModel=await gltf.parseAsync(upperBuf,'');
-      upperBuf=null;
-      const newDetails=[],newFixtures=[],newEntries=[],newMats=[],newSurfaceKeys=[];
-      registerMeshes(upperModel.scene,newDetails,newFixtures,newEntries,newMats,newSurfaceKeys);
-      await Promise.all(newDetails);
-      finishFixtures(newFixtures);
-      await applyFinishes(upperModel.scene,look.texture);
-      upperModel.scene.traverse(obj=>{
-        if(obj.material?.alphaTest>0)obj.material.alphaToCoverage=true;
-        if(dusk&&obj.material?.isMeshStandardMaterial)shadeMaterial(obj.material);
-      });
-      // Attach newly added meshes into planar reflections, contact AO, and picker before moving into scene.
-      upperModel.scene.traverse(obj=>{
-        planar.attach(obj);
-        contact.attach(obj);
-      });
-      picker.add(upperModel.scene,newEntries);
-      model.scene.add(...upperModel.scene.children);
-      for(const pane of glass)pane.visible=false;
-      upstairs=await probe(-6.25,5.2,-9.2,128);
-      for(const [zone,room] of Object.entries({primary:'bath2',suites:'bath3'})){
-        const [x,y,z]=poses[meta.chapters.find(c=>c.id===room).frame];
-        mirrors.set(zone,await probe(x,z,-y,64));
-      }
-      for(const pane of glass)pane.visible=true;
-      assignEnvMaps(newMats,newFixtures);
-      renderer.shadowMap.needsUpdate=true;
-      upperLoaded=true;
-      return newSurfaceKeys;
-    })().catch(err=>{
-      upperTask=null;
-      throw err;
-    });
-    return upperTask;
-  }
   function dispose(){
     reveals.update(0,true);
     lighting.dispose();
@@ -581,7 +535,7 @@ export async function createLive(canvas,progress,meta){
     renderer.forceContextLoss();
   }
   return {draw,ripple,resize,pick,restore:picker.restore,finish,evening,originals,updateReveals:reveals.update,
-    loadUpper,hasUpper:()=>upperLoaded,dispose,surfaces,poses,chapters:meta.chapters};
+    dispose,surfaces,poses,chapters:meta.chapters};
 }
 
 function carGlass(shader){
