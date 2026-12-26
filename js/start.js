@@ -5,6 +5,14 @@
   const choose=document.getElementById('chooseFiles');
   const folder=document.getElementById('folder');
   const local=location.protocol==='file:';
+  // Reset only a refresh, before the player chooses a room or fetches furniture.
+  // A fresh visit to a shared room link still opens that room.
+  if(!local&&performance.getEntriesByType('navigation')[0]?.type==='reload'){
+    const entrance=new URL(location.href);
+    entrance.searchParams.delete('tour');
+    entrance.hash='avenue';
+    history.replaceState(history.state,'',entrance);
+  }
   retry.onclick=()=>location.reload();
   function load(src){
     return new Promise((resolve,reject)=>{

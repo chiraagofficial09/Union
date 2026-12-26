@@ -460,7 +460,10 @@
 
   // js/palm-tour-loading.js
   var firstRooms = ["ground", "shell"];
-  var openingPercent = 70;
+  var openingPercent = 50;
+  function loaderPercent(progress) {
+    return Math.min(100, Math.round(100 * progress / openingPercent));
+  }
   var upperRooms = {
     stairs: "stairs",
     gallery: "stairs",
@@ -473,6 +476,7 @@
     bath4: "suites",
     veranda: "veranda"
   };
+  var deferredRooms = [...new Set(Object.values(upperRooms))];
   var landing = ["stairs", "family"];
   function roomLevels(stop) {
     const room = upperRooms[stop.id];
@@ -485,11 +489,10 @@
     return route2.stops.findLastIndex((stop) => time >= stop.start);
   }
   function upcoming(route2, index, direction2) {
-    const levels = /* @__PURE__ */ new Set();
-    const forward = route2.stops.slice(index), backward = route2.stops.slice(0, index).reverse();
-    const stops = direction2 > 0 ? [...forward, ...backward] : [forward[0], ...backward, ...forward.slice(1)];
-    for (const stop of stops) for (const level of roomLevels(stop)) levels.add(level);
-    levels.add("suites");
+    const current = route2.stops[index], next = route2.stops[index + direction2];
+    const levels = new Set(roomLevels(current));
+    if (next) for (const level of roomLevels(next)) levels.add(level);
+    if (!route2.full && current.id === "veranda") levels.add("suites");
     return [...levels];
   }
 
@@ -1043,6 +1046,27 @@
   function daylight(loader, anisotropy, scans) {
     const poolTime = { value: 0 };
     const loads = /* @__PURE__ */ new Map();
+    function pixel(r, g, b2) {
+      const map = new T6.DataTexture(new Uint8Array([r, g, b2, 255]), 1, 1);
+      map.needsUpdate = true;
+      return map;
+    }
+    const smooth2 = { normal: pixel(128, 128, 255), rough: pixel(82, 82, 82), depth: 0 };
+    const pending2 = /* @__PURE__ */ new Map();
+    let refining = false;
+    async function refine(redraw) {
+      refining = true;
+      for (const { data, materials } of pending2.values()) {
+        try {
+          const detail = await relief(data);
+          for (const mat of materials) setMaps(mat, detail);
+          redraw();
+        } catch (error) {
+          console.warn("Keeping base finish", data.name, error);
+        }
+      }
+      pending2.clear();
+    }
     function texture(url) {
       if (!loads.has(url)) loads.set(url, loader.loadAsync(url).then((t) => {
         t.flipY = false;
@@ -1072,7 +1096,13 @@
       mat.roughnessMap = detail.rough;
     }
     async function assign(mat, data, pane, water) {
-      const detail = await relief(data);
+      const key = finishes[data.name];
+      const defer = !refining && key && !data.catalogue && !data.surface && !scans[data.name];
+      if (defer) {
+        if (!pending2.has(key)) pending2.set(key, { data, materials: [] });
+        pending2.get(key).materials.push(mat);
+      }
+      const detail = defer ? smooth2 : await relief(data);
       setMaps(mat, detail);
       if (scans[data.name]) {
         mat.normalMap = await texture("models/palm-live/relief/" + scans[data.name] + ".webp");
@@ -1128,12 +1158,12 @@
         mat.customProgramCacheKey = () => data.name === "Chalk lime render" ? "daylight-lime" : data.baked ? "daylight-baked-relief" : previous === fittings ? "daylight-fitted-relief" : "daylight-relief";
       }
       if (data.name === "Vein cut travertine" && data.zone === "house" && data.baked && !data.surface) {
-        const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+        const compile = mat.onBeforeCompile, key2 = mat.customProgramCacheKey();
         mat.onBeforeCompile = (shader) => {
           compile(shader);
           carportShade(shader);
         };
-        mat.customProgramCacheKey = () => key + "-porch";
+        mat.customProgramCacheKey = () => key2 + "-porch";
       }
       return detail;
     }
@@ -1159,7 +1189,7 @@
         obj.castShadow = !/shrub|fern/.test(name);
       });
     }
-    return { assign, plant, relief, setMaps, texture, poolTime };
+    return { assign, plant, relief, setMaps, texture, poolTime, refine };
   }
 
   // js/palm-ceiling-layout.js
@@ -1602,6 +1632,7 @@
   var width = 3840;
   var height = 2400;
   async function createLive(canvas2, progress, meta) {
+    const compact = matchMedia("(pointer:coarse)").matches || Math.max(innerWidth, innerHeight) <= 900 || navigator.deviceMemory <= 4 || navigator.deviceMemory <= 8 && navigator.hardwareConcurrency <= 8;
     const renderer = new T9.WebGLRenderer({ canvas: canvas2, alpha: false, antialias: true, powerPreference: "high-performance" });
     renderer.toneMapping = T9.AgXToneMapping;
     const edges = edgeFilter(renderer);
@@ -1610,13 +1641,30 @@
     renderer.shadowMap.type = T9.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
     const scene = new T9.Scene(), camera = new T9.PerspectiveCamera(64, 1, 0.032, 165);
-    const scans = await fetch(assetURL(asset("relief/index.json"))).then((r) => r.json());
+    const scans = fetch(assetURL(asset("relief/index.json"))).then((r) => r.json());
     const { poses } = meta;
     const materials = meta.materials.map(startingMaterial);
     const printNames = (level) => [...new Set(levelPrints[level].map((id) => surfacePrint(materials[id])))];
     const manager = new T9.LoadingManager();
     manager.setURLModifier(assetURL);
-    const cache = /* @__PURE__ */ new Map(), loader = new T9.TextureLoader(manager);
+    const cache = /* @__PURE__ */ new Map(), textures = new T9.TextureLoader(manager);
+    const loader = { async loadAsync(path) {
+      const map = await textures.loadAsync(path);
+      const sky2 = path.startsWith("models/sky/");
+      const detailed = sky2 || /^tiles\/|-light\.webp$|\/color\.webp$/.test(path);
+      const limit2 = compact ? detailed ? 1024 : 512 : detailed ? 2048 : 1024;
+      const { width: width2, height: height2 } = map.image;
+      if (Math.max(width2, height2) > limit2 && window.createImageBitmap) {
+        const scale = limit2 / Math.max(width2, height2);
+        map.image = await createImageBitmap(map.image, {
+          imageOrientation: sky2 ? "flipY" : "none",
+          premultiplyAlpha: "none",
+          resizeWidth: Math.round(width2 * scale),
+          resizeHeight: Math.round(height2 * scale)
+        });
+      }
+      return map;
+    } };
     const aniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
     const maps = async (path) => {
       const map = await loader.loadAsync(path);
@@ -1627,11 +1675,16 @@
       return map;
     };
     const gltf = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder);
-    const look = daylight(loader, aniso, scans);
+    const wallPrints = /* @__PURE__ */ new Map();
+    for (const data of materials) {
+      const name = surfacePrint(data);
+      if (data.texture && name !== data.texture) wallPrints.set(name, data.texture);
+    }
     const details2 = [];
     async function loadPrint(name) {
       if (cache.has(name)) return;
-      cache.set(name, await maps(/^(tiles|models)\//.test(name) ? name : asset(name)));
+      const path = wallPrints.get(name) || name;
+      cache.set(name, await maps(/^(tiles|models)\//.test(path) ? path : asset(path)));
     }
     const fetchGlb = async (name, report) => {
       const key = asset(name);
@@ -1658,22 +1711,20 @@
             return buf;
           }
           const reader = res.body.getReader();
-          const chunks = [];
-          let received = 0;
+          let bytes = new Uint8Array(total), received = 0;
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
-            chunks.push(value);
+            if (received + value.byteLength > bytes.length) {
+              const larger = new Uint8Array(Math.max(bytes.length * 2, received + value.byteLength));
+              larger.set(bytes);
+              bytes = larger;
+            }
+            bytes.set(value, received);
             received += value.byteLength;
             if (total) report(Math.min(1, received / total));
           }
-          const merged = new Uint8Array(received);
-          let off = 0;
-          for (const c2 of chunks) {
-            merged.set(c2, off);
-            off += c2.byteLength;
-          }
-          return merged.buffer;
+          return received === bytes.length ? bytes.buffer : bytes.buffer.slice(0, received);
         } catch (err) {
           if (attempt === 1 || /HTTP 4\d\d/.test(err.message)) throw err;
         }
@@ -1689,7 +1740,7 @@
     async function groundFloor() {
       const names2 = [...new Set(firstRooms.flatMap(printNames))];
       let loaded = 0, ground = 0, shell2 = 0;
-      const update = () => progress(4 + 13 * ground + 2 * shell2 + 7 * loaded / names2.length);
+      const update = () => progress(4 + 9 * ground + shell2 + 5 * loaded / names2.length);
       const [base, structure] = await Promise.all([
         fetchGlb("villa.glb", (t) => {
           ground = t;
@@ -1708,14 +1759,16 @@
       base.scene.add(structure.scene);
       return base;
     }
-    const [model2, light, sky, rooms2, plants] = await Promise.all([
+    const [model2, light, sky, rooms2, plants, reliefIndex] = await Promise.all([
       groundFloor(),
       loader.loadAsync(asset("sky-light.webp")),
       loader.loadAsync("models/sky/bay_sky_equirect.webp"),
       loader.loadAsync(asset("room-light.webp")),
-      gltf.loadAsync(asset("planting.glb"))
+      gltf.loadAsync(asset("planting.glb")),
+      scans
     ]);
-    progress(27);
+    const look = daylight(loader, aniso, reliefIndex);
+    progress(20);
     for (const t of [light, rooms2]) {
       t.channel = 1;
       t.flipY = false;
@@ -1726,7 +1779,6 @@
     scene.background = scene.environment = sky;
     scene.backgroundIntensity = 1.26;
     scene.environmentIntensity = 0.42;
-    const mobile = matchMedia("(pointer:coarse)").matches;
     const sun = [];
     function daylightSource(color, intensity, position, target, size, radius, span, bias) {
       const light2 = new T9.DirectionalLight(color, intensity);
@@ -1741,7 +1793,7 @@
       scene.add(light2, light2.target);
       sun.push({ light: light2, intensity, color });
     }
-    daylightSource(16769979, 7.24, [10, 15, -35], [0, 0, -7], mobile ? 1536 : 2048, 3.1, 20, 0.012);
+    daylightSource(16769979, 7.24, [10, 15, -35], [0, 0, -7], compact ? 1536 : 2048, 3.1, 20, 0.012);
     daylightSource(16774111, 3.27, [17, 18, 20], [0, 0, -7], 1024, 5.1, 21, 0.018);
     const dome = new T9.HemisphereLight(14543615, 13609857, 0.74);
     scene.add(dome);
@@ -1902,7 +1954,7 @@
     const coreMats = [];
     registerMeshes(model2.scene, details2, fixtures, entries, coreMats);
     await Promise.all(details2);
-    progress(30);
+    progress(23);
     function finishFixtures(list) {
       for (const { obj, data, vanity } of list) {
         const original = obj.material;
@@ -1934,7 +1986,8 @@
       const w = canvas2.clientWidth, h = canvas2.clientHeight;
       if (!w || !h) return;
       const dpr = Math.min(devicePixelRatio || 1, 1.5);
-      const ratio = Math.min(dpr, width / w, (w > h ? height : width) / h, limit / Math.max(w, h), Math.sqrt(9216e3 / (w * h)));
+      const pixelBudget = compact ? 2073600 : 9216e3;
+      const ratio = Math.min(dpr, width / w, (w > h ? height : width) / h, limit / Math.max(w, h), Math.sqrt(pixelBudget / (w * h)));
       renderer.setSize(Math.round(w * ratio), Math.round(h * ratio), false);
       camera.aspect = w / h;
     }
@@ -1956,25 +2009,34 @@
       renderer.render(scene, camera);
       if (useEdgeFilter) edges.draw();
     }
-    progress(32);
+    progress(25);
     renderer.shadowMap.needsUpdate = true;
     const probes = [];
     let upstairs;
-    const planar = reflections(renderer, scene, mobile);
-    const contact = contacts(renderer, scene, mobile);
+    const planar = reflections(renderer, scene, compact);
+    const contact = contacts(renderer, scene, compact);
     const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
     async function prepare(root, linear, report) {
       const meshes = [];
       root.traverse((obj) => {
         if (obj.isMesh) meshes.push(obj);
       });
-      const batch = new T9.Scene();
-      for (let i = 0; i < meshes.length; i += 16) {
-        if (i) await nextFrame();
-        batch.children = meshes.slice(i, i + 16);
-        if (linear) await planar.prepare(camera, batch);
-        else await renderer.compileAsync(batch, camera, scene);
-        report?.(Math.min(1, (i + 16) / meshes.length));
+      let submitted = 0, completed = 0;
+      while (submitted < meshes.length) {
+        const jobs = [];
+        for (let i = 0; i < 3 && submitted < meshes.length; i++) {
+          if (submitted) await nextFrame();
+          if (renderer.getContext().isContextLost()) throw Error("Graphics context lost");
+          const batch = new T9.Scene();
+          batch.children = meshes.slice(submitted, submitted + 16);
+          submitted += batch.children.length;
+          const job = linear ? planar.prepare(camera, batch) : renderer.compileAsync(batch, camera, scene);
+          jobs.push(job.then(() => {
+            completed += batch.children.length;
+            report?.(completed / meshes.length);
+          }));
+        }
+        await Promise.all(jobs);
       }
     }
     async function probe(x, y, z, size = 128, hidden = glass, extra = null) {
@@ -1999,10 +2061,10 @@
         restore();
       }
       probes.push(cube);
-      if (!extra) progress(42 + probes.length * 2);
+      if (!extra) progress(32 + probes.length);
       return cube.texture;
     }
-    await prepare(scene, true, (t) => progress(32 + 10 * t));
+    await prepare(scene, true, (t) => progress(25 + 7 * t));
     const outside = await probe(-1, 2.9, 1.5, 128);
     const inside = await probe(-1, 1.6, -9.5, 128);
     const dining = await probe(-6.31, 1.51, -11.12, 64);
@@ -2047,7 +2109,24 @@
       }
     }
     assignEnvMaps(coreMats, fixtures);
-    await prepare(scene, false, (t) => progress(56 + 11 * t));
+    await prepare(scene, false, (t) => progress(39 + 8 * t));
+    async function refineSurfaces(redraw) {
+      for (const name of wallPrints.keys()) {
+        const map = cache.get(name);
+        if (!map) continue;
+        try {
+          const full = await maps(name);
+          await nextFrame();
+          map.dispose();
+          map.image = full.image;
+          map.needsUpdate = true;
+          redraw();
+        } catch (error) {
+          console.warn("Keeping original wall print", name, error);
+        }
+      }
+      await look.refine(redraw);
+    }
     function removePatch(item) {
       if (!item.patch) return;
       item.patch.removeFromParent();
@@ -2244,6 +2323,7 @@
       originals,
       updateReveals: reveals.update,
       loadLevel,
+      refineSurfaces,
       dispose,
       surfaces,
       poses,
@@ -2463,71 +2543,71 @@
 
   // js/collection.js
   var COLLECTION = [
-    { id: "agate_gray", name: "Agate Gray", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "berlin_beige", name: "Berlin Beige", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "berlin_dove", name: "Berlin Dove", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "berlin_pearl", name: "Berlin Pearl", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "bristal_beige", name: "Bristal Beige", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "bristal_bianco", name: "Bristal Bianco", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "bristal_crema", name: "Bristal Crema", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "carens_beige", name: "Carens Beige", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "carens_bianco", name: "Carens Bianco", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "carens_gris", name: "Carens Gris", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "carens_thunder", name: "Carens Thunder", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "celebration_gold", name: "Celebration Gold", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "celebration_silver", name: "Celebration Silver", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "eden_crema", name: "Eden Crema", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "eden_pearl", name: "Eden Pearl", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "empradore_beige", name: "Empradore Beige", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "endless_golden_satvario", name: "Endless Golden Satvario", size: "60 × 120 cm", finish: "Glossy", look: "Marble", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 6 },
-    { id: "endless_nivea_crema", name: "Endless Nivea Crema", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "endless_nivea_grey", name: "Endless Nivea Grey", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "endless_paris_bianco", name: "Endless Paris Bianco", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "endless_paris_bianco_decor", name: "Endless Paris Bianco Décor", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 1 },
-    { id: "endless_paris_mashroom", name: "Endless Paris Mashroom", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "endless_passion_bisque", name: "Endless Passion Bisque", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 3 },
-    { id: "endless_satwario_azul", name: "Endless Satwario Azul", size: "60 × 120 cm", finish: "Glossy", look: "Marble", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "endless_satwario_wind", name: "Endless Satwario Wind", size: "60 × 120 cm", finish: "Glossy", look: "Marble", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "endless_topaz_brown", name: "Endless Topaz Brown", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 3 },
-    { id: "everest_white", name: "Everest White", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "fame_crema", name: "Fame Crema", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "fame_gold", name: "Fame Gold", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "fame_silver", name: "Fame Silver", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "hines_brown", name: "Hines Brown", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "hinesh_beige", name: "Hinesh Beige", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "katni_natural", name: "Katni Natural", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "lawasa_choko", name: "Lawasa Choko", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 8 },
-    { id: "machio_grey", name: "Machio Grey", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "machio_natural", name: "Machio Natural", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "makarana_white", name: "Makarana White", size: "60 × 120 cm", finish: "Glossy", look: "Marble", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "moscato_bianco", name: "Moscato Bianco", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "neomi_bianco", name: "Neomi Bianco", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "neomi_grey", name: "Neomi Grey", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "neomi_taupe", name: "Neomi Taupe", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "onyx_cerma", name: "Onyx Cerma", size: "60 × 120 cm", finish: "Glossy", look: "Onyx", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 8 },
-    { id: "onyx_white", name: "Onyx White", size: "60 × 120 cm", finish: "Glossy", look: "Onyx", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 8 },
-    { id: "oracle_white", name: "Oracle White", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "queen_grey", name: "Queen Grey", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "renno_beige", name: "Renno Beige", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "renno_pearl", name: "Renno Pearl", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "sahara_white", name: "Sahara White", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "salsa_bianco", name: "Salsa Bianco", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "salsa_multy", name: "Salsa Multy", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "seol_grey", name: "Seol Grey", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 8 },
-    { id: "silver_roots_blunt_silver", name: "Silver Roots-Blunt Silver", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "sola_gris", name: "Sola Gris", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "sola_pearl", name: "Sola Pearl", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "statuario_ice", name: "Statuario Ice", size: "60 × 120 cm", finish: "Glossy", look: "Marble", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 8 },
-    { id: "statuario_red", name: "Statuario Red", size: "60 × 120 cm", finish: "Glossy", look: "Marble", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 3 },
-    { id: "stosa_pearl", name: "Stosa Pearl", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "tiger_onix", name: "Tiger Onix", size: "60 × 120 cm", finish: "Glossy", look: "Onyx", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "topaz_beige", name: "Topaz Beige", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 3 },
-    { id: "topaz_crema", name: "Topaz Crema", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 3 },
-    { id: "ukrain_avario", name: "Ukrain Avario", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "ukrain_bianco", name: "Ukrain Bianco", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "ukrain_black", name: "Ukrain Black", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "ukrain_taupe", name: "Ukrain Taupe", size: "60 × 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
-    { id: "wild_onyx", name: "Wild Onyx", size: "60 × 120 cm", finish: "Glossy", look: "Onyx", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 8 }
+    { id: "agate_gray", name: "Agate Gray", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "berlin_beige", name: "Berlin Beige", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "berlin_dove", name: "Berlin Dove", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "berlin_pearl", name: "Berlin Pearl", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "bristal_beige", name: "Bristal Beige", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "bristal_bianco", name: "Bristal Bianco", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "bristal_crema", name: "Bristal Crema", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "carens_beige", name: "Carens Beige", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "carens_bianco", name: "Carens Bianco", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "carens_gris", name: "Carens Gris", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "carens_thunder", name: "Carens Thunder", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "celebration_gold", name: "Celebration Gold", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "celebration_silver", name: "Celebration Silver", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "eden_crema", name: "Eden Crema", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "eden_pearl", name: "Eden Pearl", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "empradore_beige", name: "Empradore Beige", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "endless_golden_satvario", name: "Endless Golden Satvario", size: "60 \xD7 120 cm", finish: "Glossy", look: "Marble", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 6 },
+    { id: "endless_nivea_crema", name: "Endless Nivea Crema", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "endless_nivea_grey", name: "Endless Nivea Grey", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "endless_paris_bianco", name: "Endless Paris Bianco", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "endless_paris_bianco_decor", name: "Endless Paris Bianco D\xE9cor", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 1 },
+    { id: "endless_paris_mashroom", name: "Endless Paris Mashroom", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "endless_passion_bisque", name: "Endless Passion Bisque", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 3 },
+    { id: "endless_satwario_azul", name: "Endless Satwario Azul", size: "60 \xD7 120 cm", finish: "Glossy", look: "Marble", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "endless_satwario_wind", name: "Endless Satwario Wind", size: "60 \xD7 120 cm", finish: "Glossy", look: "Marble", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "endless_topaz_brown", name: "Endless Topaz Brown", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 3 },
+    { id: "everest_white", name: "Everest White", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "fame_crema", name: "Fame Crema", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "fame_gold", name: "Fame Gold", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "fame_silver", name: "Fame Silver", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "hines_brown", name: "Hines Brown", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "hinesh_beige", name: "Hinesh Beige", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "katni_natural", name: "Katni Natural", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "lawasa_choko", name: "Lawasa Choko", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 8 },
+    { id: "machio_grey", name: "Machio Grey", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "machio_natural", name: "Machio Natural", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "makarana_white", name: "Makarana White", size: "60 \xD7 120 cm", finish: "Glossy", look: "Marble", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "moscato_bianco", name: "Moscato Bianco", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "neomi_bianco", name: "Neomi Bianco", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "neomi_grey", name: "Neomi Grey", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "neomi_taupe", name: "Neomi Taupe", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "onyx_cerma", name: "Onyx Cerma", size: "60 \xD7 120 cm", finish: "Glossy", look: "Onyx", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 8 },
+    { id: "onyx_white", name: "Onyx White", size: "60 \xD7 120 cm", finish: "Glossy", look: "Onyx", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 8 },
+    { id: "oracle_white", name: "Oracle White", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "queen_grey", name: "Queen Grey", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "renno_beige", name: "Renno Beige", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "renno_pearl", name: "Renno Pearl", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "sahara_white", name: "Sahara White", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "salsa_bianco", name: "Salsa Bianco", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "salsa_multy", name: "Salsa Multy", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "seol_grey", name: "Seol Grey", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 8 },
+    { id: "silver_roots_blunt_silver", name: "Silver Roots-Blunt Silver", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "sola_gris", name: "Sola Gris", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "sola_pearl", name: "Sola Pearl", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "statuario_ice", name: "Statuario Ice", size: "60 \xD7 120 cm", finish: "Glossy", look: "Marble", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 8 },
+    { id: "statuario_red", name: "Statuario Red", size: "60 \xD7 120 cm", finish: "Glossy", look: "Marble", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 3 },
+    { id: "stosa_pearl", name: "Stosa Pearl", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "tiger_onix", name: "Tiger Onix", size: "60 \xD7 120 cm", finish: "Glossy", look: "Onyx", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "topaz_beige", name: "Topaz Beige", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 3 },
+    { id: "topaz_crema", name: "Topaz Crema", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 3 },
+    { id: "ukrain_avario", name: "Ukrain Avario", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "ukrain_bianco", name: "Ukrain Bianco", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "ukrain_black", name: "Ukrain Black", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "ukrain_taupe", name: "Ukrain Taupe", size: "60 \xD7 120 cm", finish: "Glossy", look: "Stone", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 4 },
+    { id: "wild_onyx", name: "Wild Onyx", size: "60 \xD7 120 cm", finish: "Glossy", look: "Onyx", span: 2.4, rough: 0.35, use: ["floor", "wall"], faces: 8 }
   ];
 
   // js/camera-motion.js
@@ -2596,7 +2676,7 @@
   var nameFor = (key) => names[key] || key;
   var labels = {
     path: "Entry paving",
-    monolith: "Stone façade",
+    monolith: "Stone fa\xE7ade",
     feature: "TV wall",
     "kitchen.splash": "Splashback",
     "island.top": "Island",
@@ -2651,6 +2731,7 @@
   var idleScheduled = false;
   var direction = 1;
   var opened = false;
+  var started = false;
   function missingRoom(path, time) {
     return roomLevels(path.stops[stopAt(path, time)]).find((level) => !ready.has(level));
   }
@@ -2851,7 +2932,7 @@
     } else if (playing && playing.age >= playing.duration) cancel();
     else if (move && pos === goal) move = null;
     showWaiting(level);
-    if (animation || stopped) follow();
+    if (animation || stopped || reduced.matches && pos !== before) follow();
     if (!stopped && pending && pos === goal) {
       const { next, time, resume } = pending;
       setRoute(next, time);
@@ -2877,7 +2958,12 @@
     const index = stopAt(route, pos);
     const changed = chapter !== index;
     if (changed) showRoom(index);
-    if (changed || direction !== previousDirection) prefetchRooms();
+    const firstMove = opened && !started && pos !== before;
+    if (firstMove) {
+      started = true;
+      model.refineSurfaces(schedule);
+    }
+    if (firstMove || changed || direction !== previousDirection) prefetchRooms();
     canvas.dataset.position = pos.toFixed(3);
     if (revealing || !stopped && (playing || pos !== goal) || head !== pan || tilt !== pitch2) schedule();
     else if (poolInView && !reduced.matches) waterFrame = requestAnimationFrame(animateWater);
@@ -2916,7 +3002,7 @@
     const distance = Math.abs(pos - goal);
     if (distance > 0.04 && !reduced.matches) {
       move = { from: pos, age: 0, duration: 0.42 + distance * 0.46 };
-    } else {
+    } else if (!reduced.matches) {
       if (!level) pos = goal;
       follow();
     }
@@ -2962,7 +3048,7 @@
       localStorage.setItem(storage, JSON.stringify(data));
       return true;
     } catch {
-      notify("Storage unavailable · changes last for this visit");
+      notify("Storage unavailable \xB7 changes last for this visit");
       return false;
     }
   }
@@ -3094,7 +3180,7 @@
   };
   $("#fullscreen").hidden = !document.fullscreenEnabled;
   $("#fullscreen").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
-  if (touch) $("#guide").textContent = "Swipe to walk · Tap a wall or tile";
+  if (touch) $("#guide").textContent = "Swipe to walk \xB7 Tap a wall or tile";
   canvas.onpointerdown = (e) => {
     if (!route || roomPicker.matches(":popover-open") || e.button !== 0 || !e.isPrimary) return;
     canvas.setPointerCapture(e.pointerId);
@@ -3172,6 +3258,10 @@
   });
   function fail(error) {
     console.error(error);
+    opened = started = false;
+    if (frame) cancelAnimationFrame(frame);
+    if (waterFrame) cancelAnimationFrame(waterFrame);
+    route = null;
     const loading = $("#loading");
     loading.hidden = false;
     loading.classList.remove("ready");
@@ -3229,7 +3319,6 @@
       }
       ready.add(level);
       performance.mark("villa-" + level);
-      if (opened) updateBackgroundProgress();
       return true;
     } catch (error) {
       console.error("Could not load " + level, error);
@@ -3241,18 +3330,12 @@
       prefetchRooms();
     }
   }
-  function updateBackgroundProgress() {
-    const furniture = upcoming(route, chapter, direction).filter((key) => !firstRooms.includes(key));
-    const count = furniture.filter((key) => ready.has(key)).length;
-    const ratio = furniture.length ? count / furniture.length : 1;
-    setProgress(openingPercent + (100 - openingPercent) * ratio);
-  }
   function prefetchRooms() {
-    if (!opened || loadingRoom || idleScheduled) return;
+    if (!started || loadingRoom || idleScheduled) return;
     idleScheduled = true;
     function next() {
       idleScheduled = false;
-      if (loadingRoom || waiting) return;
+      if (!opened || loadingRoom || waiting) return;
       const levels = upcoming(route, chapter, direction);
       const level = levels.find((key) => !ready.has(key) && !failed.has(key));
       if (level) loadRoom(level);
@@ -3262,31 +3345,26 @@
   }
   var lastPercent = 0;
   function setProgress(n, text) {
-    const v = Math.max(opened ? openingPercent : lastPercent, Math.min(100, Math.round(n)));
-    lastPercent = v;
     const loading = $("#loading");
-    loading.style.setProperty("--progress", String(v));
-    if (!opened) {
-      if (v >= 4) loading.classList.add("has-site");
-      if (v >= 27) loading.classList.add("has-frame");
-      if (v >= 32) loading.classList.add("has-glass");
-      if (v >= 36) loading.classList.add("has-screens");
-      if (v >= 42) loading.classList.add("has-light");
-      if (v >= 56) loading.classList.add("has-finish");
-    }
-    $("progress").value = v;
-    const pct = $("#percent");
-    if (pct) pct.textContent = v + "%";
-    if (text) $("#message").textContent = text;
+    if (loading.classList.contains("error")) return;
+    const message = $("#message");
+    if (text && message.textContent !== text) message.textContent = text;
+    const percent = loaderPercent(n);
+    if (percent <= lastPercent) return;
+    lastPercent = percent;
+    loading.style.setProperty("--progress", String(percent));
+    $("progress").value = percent;
+    $("#percent").textContent = percent + "%";
   }
   var afterPaint = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   async function reveal2() {
     await afterPaint();
     const loading = $("#loading");
+    if (loading.classList.contains("error")) return;
     loading.classList.add("ready");
     setTimeout(() => {
       if (loading.classList.contains("ready")) loading.hidden = true;
-    }, reduced.matches ? 0 : 800);
+    }, reduced.matches ? 0 : 460);
   }
   async function init() {
     setProgress(2, "Preparing your villa");
@@ -3302,36 +3380,34 @@
     const start = full ? fullRoute : shortRoute;
     const time = start.stops.find((s) => s.id === id)?.time || 0;
     model = await createLive(canvas, (n) => {
-      const label = n < 27 ? "Loading the villa and furniture" : n < 32 ? "Applying tiles and finishes" : n < 42 ? "Setting up daylight" : n < 56 ? "Preparing reflections" : "Finishing the ground floor";
+      const label = n < 20 ? "Loading the villa and furniture" : n < 25 ? "Applying tiles and finishes" : n < 32 ? "Setting up daylight" : n < 39 ? "Preparing reflections" : "Finishing the ground floor";
       setProgress(n, label);
     }, meta);
-    setProgress(68, "Applying saved finishes");
+    setProgress(48, "Applying saved finishes");
     await restoreFinishes(model);
     for (const level of firstRooms) ready.add(level);
     model.resize();
     const stop = start.stops[stopAt(start, time)];
-    setProgress(69, "Preparing your view");
-    model.draw(start.at(0), 0, 0);
-    await afterPaint();
     performance.mark("villa-ground");
-    setProgress(openingPercent, "Ground floor ready");
+    setProgress(49, "Preparing your view");
     let available = true;
     for (const level of roomLevels(stop)) {
       if (ready.has(level)) continue;
-      setProgress(openingPercent, "Opening " + stop.title);
+      setProgress(49, "Opening " + stop.title);
       if (!await loadRoom(level)) {
         available = false;
         break;
       }
     }
+    if ($("#loading").classList.contains("error")) return;
     setRoute(start, available ? time : 0);
     paint(performance.now());
+    setProgress(openingPercent, "Ready to explore");
     await reveal2();
+    if (!route) return;
     opened = true;
     performance.mark("villa-open");
     if (!available) notify("Room unavailable. Choose it again to retry.");
-    updateBackgroundProgress();
-    prefetchRooms();
   }
   init().catch(fail);
 })();

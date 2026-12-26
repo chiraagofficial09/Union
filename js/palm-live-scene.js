@@ -22,6 +22,8 @@ const width=3840;
 const height=2400;
 
 export async function createLive(canvas,progress,meta){
+  const compact=matchMedia('(pointer:coarse)').matches||Math.max(innerWidth,innerHeight)<=900||
+    navigator.deviceMemory<=4||(navigator.deviceMemory<=8&&navigator.hardwareConcurrency<=8);
   const renderer=new T.WebGLRenderer({canvas,alpha:false,antialias:true,powerPreference:'high-performance'});
   renderer.toneMapping=T.AgXToneMapping;
   const edges=edgeFilter(renderer);
@@ -30,13 +32,31 @@ export async function createLive(canvas,progress,meta){
   renderer.shadowMap.type=T.PCFShadowMap;
   renderer.shadowMap.autoUpdate=false;
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(64,1,.032,165);
-  const scans=await fetch(assetURL(asset('relief/index.json'))).then(r=>r.json());
+  const scans=fetch(assetURL(asset('relief/index.json'))).then(r=>r.json());
   const {poses}=meta;
   const materials=meta.materials.map(startingMaterial);
   const printNames=level=>[...new Set(levelPrints[level].map(id=>surfacePrint(materials[id])))];
   const manager=new T.LoadingManager();
   manager.setURLModifier(assetURL);
-  const cache=new Map(),loader=new T.TextureLoader(manager);
+  const cache=new Map(),textures=new T.TextureLoader(manager);
+  // Budget decoded texture and environment-map memory on modest hardware.
+  // Keep the tile and lighting maps sharper than the decorative surface grain.
+  const loader={async loadAsync(path){
+    const map=await textures.loadAsync(path);
+    const sky=path.startsWith('models/sky/');
+    const detailed=sky||/^tiles\/|-light\.webp$|\/color\.webp$/.test(path);
+    const limit=compact?(detailed?1024:512):(detailed?2048:1024);
+    const {width,height}=map.image;
+    if(Math.max(width,height)>limit&&window.createImageBitmap){
+      const scale=limit/Math.max(width,height);
+      // ImageBitmaps apply orientation on decode instead of at WebGL upload.
+      map.image=await createImageBitmap(map.image,{
+        imageOrientation:sky?'flipY':'none',premultiplyAlpha:'none',
+        resizeWidth:Math.round(width*scale),resizeHeight:Math.round(height*scale)
+      });
+    }
+    return map;
+  }};
   const aniso=Math.min(renderer.capabilities.getMaxAnisotropy(),8);
   const maps=async path=>{
     const map=await loader.loadAsync(path);
@@ -47,11 +67,18 @@ export async function createLive(canvas,progress,meta){
     return map;
   };
   const gltf=new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder);
-  const look=daylight(loader,aniso,scans);
+  // Use the original wall prints for the first frame. The higher resolution
+  // scans use the same UVs and can replace them without changing tile choices.
+  const wallPrints=new Map();
+  for(const data of materials){
+    const name=surfacePrint(data);
+    if(data.texture&&name!==data.texture)wallPrints.set(name,data.texture);
+  }
   const details=[];
   async function loadPrint(name){
     if(cache.has(name))return;
-    cache.set(name,await maps(/^(tiles|models)\//.test(name)?name:asset(name)));
+    const path=wallPrints.get(name)||name;
+    cache.set(name,await maps(/^(tiles|models)\//.test(path)?path:asset(path)));
   }
   const fetchGlb=async (name,report)=>{
     const key=asset(name);
@@ -78,17 +105,20 @@ export async function createLive(canvas,progress,meta){
           return buf;
         }
         const reader=res.body.getReader();
-        const chunks=[];let received=0;
+        let bytes=new Uint8Array(total),received=0;
         while(true){
           const {done,value}=await reader.read();
           if(done)break;
-          chunks.push(value);
+          if(received+value.byteLength>bytes.length){
+            const larger=new Uint8Array(Math.max(bytes.length*2,received+value.byteLength));
+            larger.set(bytes);
+            bytes=larger;
+          }
+          bytes.set(value,received);
           received+=value.byteLength;
           if(total)report(Math.min(1,received/total));
         }
-        const merged=new Uint8Array(received);let off=0;
-        for(const c of chunks){merged.set(c,off);off+=c.byteLength;}
-        return merged.buffer;
+        return received===bytes.length?bytes.buffer:bytes.buffer.slice(0,received);
       }catch(err){
         if(attempt===1||/HTTP 4\d\d/.test(err.message))throw err;
       }
@@ -104,7 +134,7 @@ export async function createLive(canvas,progress,meta){
   async function groundFloor(){
     const names=[...new Set(firstRooms.flatMap(printNames))];
     let loaded=0,ground=0,shell=0;
-    const update=()=>progress(4+13*ground+2*shell+7*loaded/names.length);
+    const update=()=>progress(4+9*ground+shell+5*loaded/names.length);
     const [base,structure]=await Promise.all([
       fetchGlb('villa.glb',t=>{ground=t;update();}).then(buf=>gltf.parseAsync(buf,'')),
       fetchGlb('villa-shell.glb',t=>{shell=t;update();}).then(buf=>gltf.parseAsync(buf,'')),
@@ -113,11 +143,12 @@ export async function createLive(canvas,progress,meta){
     base.scene.add(structure.scene);
     return base;
   }
-  const [model,light,sky,rooms,plants]=await Promise.all([
+  const [model,light,sky,rooms,plants,reliefIndex]=await Promise.all([
     groundFloor(),loader.loadAsync(asset('sky-light.webp')),loader.loadAsync('models/sky/bay_sky_equirect.webp'),
-    loader.loadAsync(asset('room-light.webp')),gltf.loadAsync(asset('planting.glb'))
+    loader.loadAsync(asset('room-light.webp')),gltf.loadAsync(asset('planting.glb')),scans
   ]);
-  progress(27);
+  const look=daylight(loader,aniso,reliefIndex);
+  progress(20);
   for(const t of [light,rooms]){
     t.channel=1;
     t.flipY=false;
@@ -130,7 +161,6 @@ export async function createLive(canvas,progress,meta){
   scene.environmentIntensity=.42;
   // Light through the pool glazing and a wider, cooler fill from the street.
   // Cache both shadow maps between assembly updates, including while walking.
-  const mobile=matchMedia('(pointer:coarse)').matches;
   const sun=[];
   function daylightSource(color,intensity,position,target,size,radius,span,bias){
     const light=new T.DirectionalLight(color,intensity);
@@ -145,7 +175,7 @@ export async function createLive(canvas,progress,meta){
     scene.add(light,light.target);
     sun.push({light,intensity,color});
   }
-  daylightSource(0xffe3bb,7.24,[10,15,-35],[0,0,-7],mobile?1536:2048,3.1,20,.012);
+  daylightSource(0xffe3bb,7.24,[10,15,-35],[0,0,-7],compact?1536:2048,3.1,20,.012);
   daylightSource(0xfff3df,3.27,[17,18,20],[0,0,-7],1024,5.1,21,.018);
   const dome=new T.HemisphereLight(0xddeaff,0xcfab81,.74);
   scene.add(dome);
@@ -298,7 +328,7 @@ export async function createLive(canvas,progress,meta){
   const coreMats=[];
   registerMeshes(model.scene,details,fixtures,entries,coreMats);
   await Promise.all(details);
-  progress(30);
+  progress(23);
   // The originals share material IDs with other furniture. Keep the local
   // reflections and diffuser treatment on the turned fittings only.
   function finishFixtures(list){
@@ -332,9 +362,10 @@ export async function createLive(canvas,progress,meta){
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight;
     if(!w||!h)return;
-    // Cap pixel ratio at 1.5x for locked 60 FPS and lower GPU memory on HiDPI displays.
+    // Keep the canvas and its multisample buffers within the device budget.
     const dpr=Math.min(devicePixelRatio||1,1.5);
-    const ratio=Math.min(dpr,width/w,(w>h?height:width)/h,limit/Math.max(w,h),Math.sqrt(9216000/(w*h)));
+    const pixelBudget=compact?2073600:9216000;
+    const ratio=Math.min(dpr,width/w,(w>h?height:width)/h,limit/Math.max(w,h),Math.sqrt(pixelBudget/(w*h)));
     renderer.setSize(Math.round(w*ratio),Math.round(h*ratio),false);
     camera.aspect=w/h;
   }
@@ -358,28 +389,38 @@ export async function createLive(canvas,progress,meta){
     renderer.render(scene,camera);
     if(useEdgeFilter)edges.draw();
   }
-  progress(32);
+  progress(25);
   renderer.shadowMap.needsUpdate=true;
   // Capture the actual courtyard and living room once. The reflection vector
   // still changes with the camera and material roughness while walking.
   const probes=[];
   let upstairs;
-  const planar=reflections(renderer,scene,mobile);
-  const contact=contacts(renderer,scene,mobile);
+  const planar=reflections(renderer,scene,compact);
+  const contact=contacts(renderer,scene,compact);
   const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
   // Queuing the whole villa in one compileAsync call can still block input
   // while the driver creates the programs. Share the work across frames.
   async function prepare(root,linear,report){
     const meshes=[];
     root.traverse(obj=>{if(obj.isMesh)meshes.push(obj);});
-    const batch=new T.Scene();
-    for(let i=0;i<meshes.length;i+=16){
-      if(i)await nextFrame();
-      // Read-only traversal for compilation. Keep the live parents intact.
-      batch.children=meshes.slice(i,i+16);
-      if(linear)await planar.prepare(camera,batch);
-      else await renderer.compileAsync(batch,camera,scene);
-      report?.(Math.min(1,(i+16)/meshes.length));
+    // Keep a few batches in flight so independent shaders can compile in
+    // parallel. Yield between submissions to keep the preview interactive.
+    let submitted=0,completed=0;
+    while(submitted<meshes.length){
+      const jobs=[];
+      for(let i=0;i<3&&submitted<meshes.length;i++){
+        if(submitted)await nextFrame();
+        if(renderer.getContext().isContextLost())throw Error('Graphics context lost');
+        const batch=new T.Scene();
+        batch.children=meshes.slice(submitted,submitted+16);
+        submitted+=batch.children.length;
+        const job=linear?planar.prepare(camera,batch):renderer.compileAsync(batch,camera,scene);
+        jobs.push(job.then(()=>{
+          completed+=batch.children.length;
+          report?.(completed/meshes.length);
+        }));
+      }
+      await Promise.all(jobs);
     }
   }
   async function probe(x,y,z,size=128,hidden=glass,extra=null){
@@ -407,11 +448,11 @@ export async function createLive(canvas,progress,meta){
       restore();
     }
     probes.push(cube);
-    if(!extra)progress(42+probes.length*2);
+    if(!extra)progress(32+probes.length);
     return cube.texture;
   }
   // Compile the linear shaders once for both cube captures and live reflections.
-  await prepare(scene,true,t=>progress(32+10*t));
+  await prepare(scene,true,t=>progress(25+7*t));
   const outside=await probe(-1,2.9,1.5,128);
   const inside=await probe(-1,1.6,-9.5,128);
   const dining=await probe(-6.31,1.51,-11.12,64);
@@ -459,7 +500,23 @@ export async function createLive(canvas,progress,meta){
     }
   }
   assignEnvMaps(coreMats,fixtures);
-  await prepare(scene,false,t=>progress(56+11*t));
+  await prepare(scene,false,t=>progress(39+8*t));
+  async function refineSurfaces(redraw){
+    // Limit optional downloads so furniture can take priority on a slow link.
+    for(const name of wallPrints.keys()){
+      const map=cache.get(name);
+      if(!map)continue;
+      try{
+        const full=await maps(name);
+        await nextFrame();
+        map.dispose();
+        map.image=full.image;
+        map.needsUpdate=true;
+        redraw();
+      }catch(error){console.warn('Keeping original wall print',name,error);}
+    }
+    await look.refine(redraw);
+  }
   // Only allocate geometry for an applied finish. A patch inherits the parent
   // transform (including assembly motion) and its baked lighting coordinates.
   function removePatch(item){
@@ -636,7 +693,7 @@ export async function createLive(canvas,progress,meta){
     renderer.forceContextLoss();
   }
   return {draw,ripple,resize,pick,restore:picker.restore,finish,evening,originals,updateReveals:reveals.update,
-    loadLevel,dispose,surfaces,poses,chapters:meta.chapters};
+    loadLevel,refineSurfaces,dispose,surfaces,poses,chapters:meta.chapters};
 }
 
 function carGlass(shader){

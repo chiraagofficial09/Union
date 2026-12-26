@@ -231,6 +231,28 @@ const foliage=name=>/leaves|leaflets|lawn|fern|shrub_0|flower_|calathea|shrub_so
 export function daylight(loader,anisotropy,scans){
   const poolTime={value:0};
   const loads=new Map();
+  // Neutral one-pixel maps keep the same shader variants while walking.
+  // Only architectural relief is optional. Tiles keep their real maps,
+  // including any finish the visitor saved or changed during the tour.
+  function pixel(r,g,b){
+    const map=new T.DataTexture(new Uint8Array([r,g,b,255]),1,1);
+    map.needsUpdate=true;
+    return map;
+  }
+  const smooth={normal:pixel(128,128,255),rough:pixel(82,82,82),depth:0};
+  const pending=new Map();
+  let refining=false;
+  async function refine(redraw){
+    refining=true;
+    for(const {data,materials} of pending.values()){
+      try{
+        const detail=await relief(data);
+        for(const mat of materials)setMaps(mat,detail);
+        redraw();
+      }catch(error){console.warn('Keeping base finish',data.name,error);}
+    }
+    pending.clear();
+  }
   function texture(url){
     if(!loads.has(url))loads.set(url,loader.loadAsync(url).then(t=>{
       t.flipY=false;
@@ -257,7 +279,13 @@ export function daylight(loader,anisotropy,scans){
     mat.roughnessMap=detail.rough;
   }
   async function assign(mat,data,pane,water){
-    const detail=await relief(data);
+    const key=finishes[data.name];
+    const defer=!refining&&key&&!data.catalogue&&!data.surface&&!scans[data.name];
+    if(defer){
+      if(!pending.has(key))pending.set(key,{data,materials:[]});
+      pending.get(key).materials.push(mat);
+    }
+    const detail=defer?smooth:await relief(data);
     setMaps(mat,detail);
     if(scans[data.name]){
       mat.normalMap=await texture('models/palm-live/relief/'+scans[data.name]+'.webp');
@@ -336,5 +364,5 @@ export function daylight(loader,anisotropy,scans){
       obj.castShadow=!/shrub|fern/.test(name);
     });
   }
-  return {assign,plant,relief,setMaps,texture,poolTime};
+  return {assign,plant,relief,setMaps,texture,poolTime,refine};
 }

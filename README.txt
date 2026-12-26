@@ -33,14 +33,20 @@ Your tile choices are stored in this browser when local storage is enabled.
 
 LOADING
 
-The opening screen stays visible while the complete furnished ground floor,
-kitchen, pool, upper structure, lighting, reflections and saved tiles are prepared.
-At 70% the villa opens at full quality with tile editing available. The remaining
-30% covers upstairs furniture. Both tours load the family lounge with the stairs
-because it is visible from the landing. The Short Tour loads the front bedrooms
-last, after its own stops. Direct links to upper rooms also
-wait for their furniture before the first view. If a room is still loading during
-a walk the camera waits at the last ready view.
+The opening screen includes an interactive tile sample. Pick a finish, rotate
+the layout or drag across the floor. The preview never changes saved tiles.
+The opening bar reaches 100% when the first view is ready with the furnished
+ground floor, kitchen, pool, upper structure, lighting, reflections and saved
+tiles. This is the 50% milestone for the full tour.
+
+Once you move, the player sharpens the wall prints and adds surface detail.
+It prepares rooms one stop ahead in the direction of travel. Both tours load
+the family lounge with the stairs because it is visible from the landing.
+The Short Tour prepares the balcony from the primary bathroom and leaves the
+skipped bedroom interiors until you reach the balcony. A shared room link
+opens that furnished room. Refreshing the web page from any room restarts
+the Short Tour at the entrance garden (#avenue). If you outrun a download
+the camera waits at the last furnished view.
 
 HOSTING AND EDITING
 
@@ -59,5 +65,5 @@ room assignments in tools/split-levels.mjs and regenerate the models and print l
     node tools/test-tour-loading.mjs
 js/engine.js includes Three.js, GLTFLoader, Reflector and MeshoptDecoder.
 js/offline.js is the classic-script build for opening a local file. After editing the player
-modules, refresh that copy with a locally installed Rolldown CLI from the villa folder.
-    rolldown js/palm-live.js --format iife --file js/offline.js
+modules, refresh that copy with a locally installed esbuild CLI from the villa folder.
+    esbuild js/palm-live.js --bundle --format=iife --outfile=js/offline.js --banner:js="// Local-file player generated from palm-live.js and its imports."

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {buildRoute,rooms} from '../js/palm-live-route.js';
-import {firstRooms,openingPercent,roomLevels,stopAt,upcoming} from '../js/palm-tour-loading.js';
+import {firstRooms,deferredRooms,openingPercent,loaderPercent,roomLevels,stopAt,upcoming} from '../js/palm-tour-loading.js';
 import {levelPrints} from '../js/palm-levels.js';
 
 const read=name=>readFileSync(new URL('../assets/models/palm-live/'+name,import.meta.url));
@@ -12,30 +12,41 @@ function model(name){
   return JSON.parse(buf.toString('utf8',20,20+buf.readUInt32LE(12)));
 }
 const short=buildRoute(meta,false),long=buildRoute(meta,true);
-const order=['ground','stairs','family','primary','bath2','veranda','suites'];
-assert.equal(openingPercent,70);
+assert.equal(openingPercent,50);
+assert.deepEqual([0,12.5,25,39,49,openingPercent,100].map(loaderPercent),[0,25,50,78,98,100,100]);
 assert.deepEqual(firstRooms,['ground','shell']);
+assert.deepEqual(new Set([...firstRooms,...deferredRooms]),new Set(Object.keys(levelPrints)));
 assert.equal(short.stops.length,9);
 assert.equal(long.stops.length,23);
-assert.deepEqual(upcoming(short,0,1),order);
-assert.deepEqual(upcoming(short,8,-1),['stairs','family','veranda','primary','bath2','ground','suites']);
-assert.deepEqual(upcoming(long,0,1),['ground','stairs','family','suites','primary','bath2','veranda']);
+assert.deepEqual(upcoming(short,4,1),['ground','stairs','family']);
+assert.deepEqual(upcoming(short,5,1),['stairs','family','primary']);
+assert.deepEqual(upcoming(short,6,1),['stairs','family','primary','bath2']);
+assert.deepEqual(upcoming(short,6,-1),['stairs','family','primary']);
+assert.deepEqual(upcoming(short,7,1),['stairs','family','primary','bath2','veranda']);
+assert.deepEqual(upcoming(short,8,-1),['stairs','family','veranda','primary','bath2','suites']);
+assert.deepEqual(roomLevels(short.stops.at(-1)),['stairs','family','veranda']);
 for(const route of [short,long]){
   const stairs=route.stops.findIndex(s=>s.id==='stairs');
+  for(let i=0;i<stairs-1;i++)assert.deepEqual(upcoming(route,i,1),['ground']);
   for(const stop of route.stops.slice(0,stairs))assert.deepEqual(roomLevels(stop),['ground']);
   for(const stop of route.stops.slice(stairs)){
     assert.deepEqual(roomLevels(stop).slice(0,2),['stairs','family'],stop.id+' must include the entire landing');
   }
   for(const i of route.stops.keys())for(const dir of [1,-1]){
-    assert.deepEqual(new Set([...firstRooms,...upcoming(route,i,dir)]),new Set(Object.keys(levelPrints)));
+    const near=upcoming(route,i,dir);
+    const next=route.stops[i+dir];
+    if(next)for(const level of roomLevels(next))assert(near.includes(level));
+    if(i<route.stops.length-2)assert(!near.includes('veranda'),'Balcony requested too early');
+    if(!route.full&&i<route.stops.length-1)assert(!near.includes('suites'),'Short Tour downloaded skipped rooms early');
   }
+  const order=route.stops.flatMap((_,i)=>upcoming(route,i,1));
+  assert.deepEqual(new Set([...firstRooms,...order]),new Set(Object.keys(levelPrints)));
 }
 assert.deepEqual(new Set([...firstRooms,...long.stops.flatMap(roomLevels)]),new Set(Object.keys(levelPrints)));
 const bytes=level=>read(level==='ground'?'villa.glb':'villa-'+level+'.glb').length;
 const fraction=firstRooms.reduce((sum,key)=>sum+bytes(key),0)/
   Object.keys(levelPrints).reduce((sum,key)=>sum+bytes(key),0);
-assert(fraction>=openingPercent/100,'Less than 70% of the model is in the opening load');
-console.log('Opening geometry:',(fraction*100).toFixed(1)+'%');
+console.log('Loader reaches '+loaderPercent(openingPercent)+'% at tour milestone '+openingPercent+'%. Opening geometry accounts for '+(fraction*100).toFixed(1)+'% of GLB bytes.');
 const surfaces=new Map();
 let nodes=0;
 for(const [level,prints] of Object.entries(levelPrints)){

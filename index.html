@@ -6,9 +6,12 @@
   <meta name="theme-color" content="#171719">
   <meta name="description" content="Explore the Union Ceramic villa. Choose a short or long tour and try different tiles on the walls and floors.">
   <title>Union Ceramic Villa · Palm Court</title>
+  <script>
+    // Browsers can block web fonts opened directly from the extracted folder.
+    if(location.protocol==='file:')document.documentElement.style.fontFamily='system-ui, sans-serif';
+  </script>
   <link rel="stylesheet" href="villa.css">
   <link rel="preload" href="js/engine.js" as="script">
-  <link rel="preload" href="brand/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="brand/union-icon.svg" type="image/svg+xml">
 </head>
 <body>
@@ -79,19 +82,26 @@
         <button id="rotate"><svg><use href="#turn"/></svg> Rotate 90°</button>
       </div>
     </aside>
-    <div id="loading" role="status" aria-live="polite">
+    <div id="loading">
       <div class="loader-card">
         <img class="wordmark" src="brand/union.svg" alt="Union Ceramic">
-        <div class="loader-model" aria-hidden="true">
-          <svg id="architecture" viewBox="0 0 1000 460" fill="none" xmlns="http://www.w3.org/2000/svg"></svg>
-        </div>
         <h2 class="loader-quote">Great things <em>take time.</em></h2>
+        <div class="loader-model" aria-hidden="true">
+          <svg id="architecture" viewBox="0 0 760 514" fill="none" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+        <div class="tile-preview" role="group" aria-label="Preview a floor pattern">
+          <button data-finish="pearl" aria-pressed="true">Pearl</button>
+          <button data-finish="stone" aria-pressed="false">Stone</button>
+          <button data-finish="slate" aria-pressed="false">Slate</button>
+          <button id="turnPreview" aria-label="Rotate preview tiles 90 degrees" aria-pressed="false" title="Rotate 90°"><svg><use href="#turn"/></svg></button>
+        </div>
+        <p class="tile-hint">Tap or drag on the floor to mix tiles</p>
         <div class="loader-meter">
-          <div class="loader-bar" aria-hidden="true"><div class="loader-fill"></div></div>
           <div class="loader-meta">
-            <span id="message">Preparing your villa</span>
+            <span id="message" role="status">Preparing your villa</span>
             <span id="percent">0%</span>
           </div>
+          <div class="loader-bar" aria-hidden="true"><div class="loader-fill"></div></div>
         </div>
         <progress max="100" value="0" class="sr-only"></progress>
         <button id="chooseFiles" hidden>Choose assets folder</button>
@@ -100,7 +110,7 @@
       </div>
     </div>
   </main>
-  <script src="js/villa-loading.js"></script>
+  <script async src="js/villa-loading.js"></script>
   <script src="js/start.js"></script>
 </body>
 </html>
