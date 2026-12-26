@@ -115,7 +115,10 @@ export function finishKitchen(mat,role){
     return;
   }
   const compile=mat.onBeforeCompile,key=mat.customProgramCacheKey();
-  mat.customProgramCacheKey=()=>key+'-kitchen-'+role;
+  // Colours, gloss and metalness are uniforms. Only roles with different
+  // shader code need a separate program in each lighting pass.
+  const variant=shade[role]||role==='glass'||role==='fruit'?role:'common';
+  mat.customProgramCacheKey=()=>key+'-kitchen-'+variant;
   mat.onBeforeCompile=(shader,renderer)=>{
     compile(shader,renderer);
     // Parallax correct the shared local probe against the ceiling, walls

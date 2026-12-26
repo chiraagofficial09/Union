@@ -65,7 +65,7 @@
     const files=new Map();
     for(const file of folder.files){
       const path=file.webkitRelativePath.split('/').slice(1).join('/').replace(/^assets\//,'');
-      if(/^(models|tiles)\/.*\.(glb|json|webp)$/.test(path)) files.set(path,file);
+      if(/^(models|tiles)\/.*\.(glb|json|webp|gz)$/.test(path)) files.set(path,file);
     }
     if(!['models/palm-live/villa.glb','models/palm-live/villa-shell.glb','models/palm-live/villa.json','tiles/ukrain_black/print.webp'].every(x=>files.has(x))){
       message.textContent='Choose the “assets” folder inside the extracted Union Ceramic Villa folder.';

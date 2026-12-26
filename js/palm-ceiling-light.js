@@ -6,11 +6,16 @@ import {deck,roof} from './palm-ceiling-layout.js';
 // point receive different amounts of light. One filtered lookup per pixel.
 const nx=176,ny=60,nz=120;
 export function ceilingField(spots){
-  const values=new Float32Array(nx*ny*nz*3);
-  for(const [x,y,d] of spots){
-    const atrium=x>-3.04&&x<4.58&&d>7.63;
-    const floor=y>3.6&&!atrium?3.6:0;
-    for(let j=Math.ceil(floor*8);j<y*8;j++){
+  // Accumulate a single horizontal slice at a time. Each voxel receives
+  // exactly the same lamps, in the same order as the full-volume sum.
+  const values=new Float32Array(nx*nz*3);
+  const pixels=new Uint8Array(nx*ny*nz*4);
+  for(let j=0;j<ny;j++){
+    values.fill(0);
+    for(const [x,y,d] of spots){
+      const atrium=x>-3.04&&x<4.58&&d>7.63;
+      const floor=y>3.6&&!atrium?3.6:0;
+      if(j<floor*8||j>=y*8)continue;
       const dy=y-j/8;
       const radius=Math.min(3.3,dy*1.06);
       for(let k=Math.max(0,Math.floor((d-radius)*8));k<=Math.min(nz-1,(d+radius)*8);k++){
@@ -22,21 +27,24 @@ export function ceilingField(spots){
           const dist2=dx*dx+dy*dy+dz*dz;
           const spread=(dx*dx+dz*dz)/(radius*radius);
           if(spread>=1)continue;
-          const power=(atrium?3.4:1.95)*(1-spread)**3/((dist2+.45)*Math.sqrt(dist2));
-          const offset=3*((k*ny+j)*nx+i);
+          const falloff=1-spread;
+          const power=(atrium?3.4:1.95)*(falloff*falloff*falloff)/((dist2+.45)*Math.sqrt(dist2));
+          const offset=3*(k*nx+i);
           values[offset]+=dx*power;
           values[offset+1]+=dy*power;
           values[offset+2]+=dz*power;
         }
       }
     }
-  }
-  const pixels=new Uint8Array(nx*ny*nz*4);
-  for(let i=0,j=0;i<values.length;i+=3,j+=4){
-    pixels[j]=T.MathUtils.clamp(Math.round(128+values[i]*92),0,255);
-    pixels[j+1]=Math.min(255,Math.round(values[i+1]*80));
-    pixels[j+2]=T.MathUtils.clamp(Math.round(128+values[i+2]*92),0,255);
-    pixels[j+3]=255;
+    for(let k=0;k<nz;k++){
+      let src=3*k*nx,dst=4*(k*ny+j)*nx;
+      for(let i=0;i<nx;i++,src+=3,dst+=4){
+        pixels[dst]=T.MathUtils.clamp(Math.round(128+values[src]*92),0,255);
+        pixels[dst+1]=Math.min(255,Math.round(values[src+1]*80));
+        pixels[dst+2]=T.MathUtils.clamp(Math.round(128+values[src+2]*92),0,255);
+        pixels[dst+3]=255;
+      }
+    }
   }
   return pixels;
 }

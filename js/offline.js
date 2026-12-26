@@ -1,54 +1,126 @@
 // Local-file player generated from palm-live.js and its imports.
 (() => {
-  // js/palm-edge-filter.js
-  var T = window.Villa3D;
-  function edgeFilter(renderer) {
-    const view = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    const size = new T.Vector2();
-    const pass = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
-      depthWrite: false,
-      depthTest: false,
-      toneMapped: false,
-      uniforms: { frame: { value: null }, stepUV: { value: new T.Vector2() } },
-      vertexShader: `varying vec2 coord;
-      void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}`,
-      fragmentShader: `
-      uniform sampler2D frame;
-      uniform vec2 stepUV;
-      varying vec2 coord;
-      float luma(vec3 v){return dot(v,vec3(.213,.715,.072));}
-      void main(){
-        vec3 c=texture2D(frame,coord).rgb;
-        vec3 a=texture2D(frame,coord+stepUV).rgb;
-        vec3 b=texture2D(frame,coord-stepUV).rgb;
-        vec3 d=texture2D(frame,coord+vec2(stepUV.x,-stepUV.y)).rgb;
-        vec3 e=texture2D(frame,coord+vec2(-stepUV.x,stepUV.y)).rgb;
-        vec3 avg=.25*(a+b+d+e);
-        float contrast=max(abs(luma(a-b)),abs(luma(d-e)));
-        float weight=.48*smoothstep(.048,.29,max(contrast,abs(luma(c-avg))));
-        gl_FragColor=vec4(mix(c,avg,weight),1.);
-      }`
-    }));
-    pass.frustumCulled = false;
-    let texture;
-    function draw() {
-      renderer.getDrawingBufferSize(size);
-      if (!texture || texture.image.width !== size.x || texture.image.height !== size.y) {
-        texture?.dispose();
-        texture = new T.FramebufferTexture(size.x, size.y);
-        texture.minFilter = texture.magFilter = T.LinearFilter;
-        pass.material.uniforms.frame.value = texture;
-        const width2 = Math.min(1.48, Math.max(0.76, size.x / 2600));
-        pass.material.uniforms.stepUV.value.set(width2 / size.x, width2 / size.y);
-      }
-      renderer.copyFramebufferToTexture(texture);
-      renderer.render(pass, view);
+  // js/palm-compact.js
+  var compactImages = {
+    "models/palm-live/print-0.webp": "a1606c31d3b4b397",
+    "models/palm-live/print-1.webp": "06f04694364b33e6",
+    "models/palm-live/print-10.webp": "90f27ae96340f392",
+    "models/palm-live/print-14.webp": "98d221ad5af10a28",
+    "models/palm-live/print-19.webp": "f90b5dcb6f418dcc",
+    "models/palm-live/print-21.webp": "6f823d423f179dd9",
+    "models/palm-live/print-3.webp": "b6b150143d7c25e5",
+    "models/palm-live/print-4.webp": "7d67d677e556667a",
+    "models/palm-live/print-41.webp": "b3bfcb834bc307fc",
+    "models/palm-live/print-42.webp": "22c0560e3650fe82",
+    "models/palm-live/print-43.webp": "04337d03b140e9b6",
+    "models/palm-live/print-45.webp": "cb6257b2a985a9af",
+    "models/palm-live/print-46.webp": "943be8fad54b20ee",
+    "models/palm-live/print-52.webp": "3f1fb7fb8e69fdfa",
+    "models/palm-live/print-59.webp": "cb4781677b39f3e9",
+    "models/palm-live/print-61.webp": "1dab83990f542d83",
+    "models/palm-live/print-64.webp": "3cb5ac68d85d8e6c",
+    "models/palm-live/print-67.webp": "161e55f05d45fc54",
+    "models/palm-live/print-73.webp": "09f06b0c9bc3ea11",
+    "models/palm-live/print-74.webp": "4d1dcb7f950f1dac",
+    "models/palm-live/print-9.webp": "7637d0f7c8064ab7",
+    "models/palm-live/relief/bed-back.webp": "a6d87352a75cd035",
+    "models/palm-live/relief/bed-base.webp": "358478cf22031994",
+    "models/palm-live/relief/bedsheet.webp": "8fcd4738336939b0",
+    "models/palm-live/relief/calathea_orbifolia_01.webp": "322f0ad382b3171d",
+    "models/palm-live/relief/fern_02.webp": "c62f5577b648bd52",
+    "models/palm-live/relief/material_0-001.webp": "a7dded408ca6bad1",
+    "models/palm-live/relief/material_0-006.webp": "a39ff1bfd8ed57d4",
+    "models/palm-live/relief/material_0-009.webp": "89d3269220fa9163",
+    "models/palm-live/relief/material_0.webp": "070c120cfddc7d31",
+    "models/palm-live/relief/modern_arm_chair_01_legs.webp": "c896fb90c80686be",
+    "models/palm-live/relief/modern_arm_chair_01_pillow.webp": "c6c4fa327625f148",
+    "models/palm-live/relief/pillow-large-1.webp": "8aa41c9c515e96b3",
+    "models/palm-live/relief/pillow-large-2.webp": "b83db8bd3e5c551a",
+    "models/palm-live/relief/pillow-small-2.webp": "e254d43b9971f9dc",
+    "models/palm-live/relief/potted_plant_02_leaves.webp": "cfda0bc5afa8c88c",
+    "models/palm-live/room-light.webp": "8e9a3c523e574edc",
+    "models/palm-live/sky-light.webp": "10922b0f4d63f748",
+    "models/pbr/concrete034/orm_1k.webp": "d1f7f3ecda109419",
+    "models/pbr/concrete035/color.webp": "7e0ef066a3b92161",
+    "models/pbr/concrete035/orm_1k.webp": "6483e6c949b3b2a2",
+    "models/pbr/plaster001/color.webp": "a2ec5805d21c1df6",
+    "models/pbr/plaster001/normal.webp": "66d591a986a5937f",
+    "models/pbr/plaster001/orm_1k.webp": "6e1d914f8f68702f",
+    "models/pbr/travertine001/color.webp": "293968bc01a81d82",
+    "models/pbr/travertine001/normal_1k.webp": "14909c84288fa680",
+    "models/pbr/travertine001/orm_1k.webp": "faf804cf49120472",
+    "models/sky/bay_sky_equirect.webp": "c73f14c04a94abf0"
+  };
+  var packedModels = {
+    "villa.glb": {
+      "id": "6c083bd063c5ad5e",
+      "size": 16516800
+    },
+    "villa-shell.glb": {
+      "id": "b3ab954901c65add",
+      "size": 463044
+    },
+    "villa-family.glb": {
+      "id": "91aa975136076542",
+      "size": 714332
+    },
+    "villa-suites.glb": {
+      "id": "568a251fdbaae907",
+      "size": 3044540
+    },
+    "villa-primary.glb": {
+      "id": "5c89f14d2e5a8691",
+      "size": 1641424
+    },
+    "villa-bath2.glb": {
+      "id": "79289786f646824f",
+      "size": 798936
+    },
+    "villa-stairs.glb": {
+      "id": "698bfa1c1216c2d5",
+      "size": 76016
+    },
+    "villa-veranda.glb": {
+      "id": "edc3483a0348e02c",
+      "size": 173948
     }
-    return { draw, dispose() {
-      texture?.dispose();
-      pass.geometry.dispose();
-      pass.material.dispose();
-    } };
+  };
+
+  // js/palm-image-size.js
+  function imageLimit(path, compact) {
+    const detailed = /^models\/sky\/|^tiles\/|-light\.webp$|\/color\.webp$/.test(path);
+    return compact ? detailed ? 1024 : 512 : detailed ? 2048 : 1024;
+  }
+
+  // js/palm-visibility.js
+  var T = window.Villa3D;
+  function visibility(scene) {
+    const boxes = [], hidden = [], frustum = new T.Frustum(), matrix = new T.Matrix4();
+    function add(root) {
+      root.updateMatrixWorld(true);
+      root.traverse((mesh) => {
+        if (!mesh.isMesh || mesh.isSkinnedMesh || mesh.morphTargetInfluences) return;
+        const box = new T.Box3().setFromObject(mesh).expandByScalar(0.05);
+        boxes.push({ mesh, box });
+      });
+    }
+    add(scene);
+    scene.matrixWorldAutoUpdate = false;
+    scene.onBeforeRender = (renderer, root, camera) => {
+      if (renderer.shadowMap.needsUpdate) return;
+      frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      for (const { box, mesh } of boxes) {
+        if (mesh.visible && !frustum.intersectsBox(box)) {
+          mesh.visible = false;
+          hidden.push(mesh);
+        }
+      }
+    };
+    scene.onAfterRender = () => {
+      for (const mesh of hidden) mesh.visible = true;
+      hidden.length = 0;
+    };
+    return { add };
   }
 
   // js/palm-finishes.js
@@ -383,7 +455,8 @@
       return;
     }
     const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey();
-    mat.customProgramCacheKey = () => key + "-kitchen-" + role;
+    const variant = shade[role] || role === "glass" || role === "fruit" ? role : "common";
+    mat.customProgramCacheKey = () => key + "-kitchen-" + variant;
     mat.onBeforeCompile = (shader, renderer) => {
       compile(shader, renderer);
       const ibl = T3.ShaderChunk.envmap_physical_pars_fragment.replace(
@@ -645,10 +718,8 @@
     } };
   }
 
-  // js/palm-reflections.js
-  var T5 = window.Villa3D;
-  var { Reflector } = window.Villa3D;
-  var planes = [
+  // js/palm-reflection-planes.js
+  var mirrors = [
     ["mirror", 0, 10.148, [10.15, 1.71, -3.36], 0.68],
     ["mirror", 0, -10.149, [-10.15, 5.31, -3.36], 0.68],
     ["mirror", 0, 10.148, [10.15, 5.31, -3.36], 0.68],
@@ -658,7 +729,17 @@
     ["mirror", 2, -2.314, [9.15, 1.45, -2.29], 1.49],
     ["mirror", 2, -2.314, [9.15, 5.05, -2.29], 1.49],
     ["mirror", 2, -2.314, [-9.15, 5.05, -2.29], 1.49]
-  ].map(([kind, axis, d, xyz, r]) => ({ kind, axis, d, bounds: new T5.Sphere(new T5.Vector3(...xyz), r) }));
+  ];
+  var pool = { kind: "pool", axis: 1, d: -0.116 };
+  var ground = { kind: "floor", axis: 1, d: 0 };
+  var upper = { kind: "floor", axis: 1, d: 3.6 };
+  var street = { kind: "window", axis: 2, d: -0.078 };
+  var terrace = { kind: "window", axis: 2, d: -14.18 };
+
+  // js/palm-reflections.js
+  var T5 = window.Villa3D;
+  var { Reflector } = window.Villa3D;
+  var planes = mirrors.map(([kind, axis, d, xyz, r]) => ({ kind, axis, d, bounds: new T5.Sphere(new T5.Vector3(...xyz), r) }));
   var pixelHeader = `
   uniform sampler2D reflectionImage;
   uniform mat4 reflectedFromWorld;
@@ -748,10 +829,6 @@
     const normal = new T5.Vector3(), forward = new T5.Vector3(0, 0, 1);
     const projected = new T5.Vector3();
     const poolBox = new T5.Box3(new T5.Vector3(-5.99, -0.13, -20.61), new T5.Vector3(5.99, -0.1, -16.76));
-    const pool = { kind: "pool", axis: 1, d: -0.116 };
-    const ground = { kind: "floor", axis: 1, d: 0 }, upper = { kind: "floor", axis: 1, d: 3.6 };
-    const street = { kind: "window", axis: 2, d: -0.078 };
-    const terrace = { kind: "window", axis: 2, d: -14.18 };
     function choose(camera, assembled) {
       const p = camera.position;
       if (assembled) {
@@ -1127,6 +1204,7 @@
         t.flipY = false;
         t.wrapS = t.wrapT = T6.RepeatWrapping;
         t.anisotropy = Math.min(4, anisotropy);
+        if (url.endsWith("/orm_1k.webp")) t.format = T6.RGFormat ?? 1030;
         return t;
       }).catch((error) => {
         loads.delete(url);
@@ -1291,11 +1369,14 @@
   var ny = 60;
   var nz = 120;
   function ceilingField(spots) {
-    const values = new Float32Array(nx * ny * nz * 3);
-    for (const [x, y, d] of spots) {
-      const atrium = x > -3.04 && x < 4.58 && d > 7.63;
-      const floor = y > 3.6 && !atrium ? 3.6 : 0;
-      for (let j = Math.ceil(floor * 8); j < y * 8; j++) {
+    const values = new Float32Array(nx * nz * 3);
+    const pixels2 = new Uint8Array(nx * ny * nz * 4);
+    for (let j = 0; j < ny; j++) {
+      values.fill(0);
+      for (const [x, y, d] of spots) {
+        const atrium = x > -3.04 && x < 4.58 && d > 7.63;
+        const floor = y > 3.6 && !atrium ? 3.6 : 0;
+        if (j < floor * 8 || j >= y * 8) continue;
         const dy = y - j / 8;
         const radius = Math.min(3.3, dy * 1.06);
         for (let k = Math.max(0, Math.floor((d - radius) * 8)); k <= Math.min(nz - 1, (d + radius) * 8); k++) {
@@ -1306,21 +1387,24 @@
             const dist2 = dx * dx + dy * dy + dz * dz;
             const spread = (dx * dx + dz * dz) / (radius * radius);
             if (spread >= 1) continue;
-            const power = (atrium ? 3.4 : 1.95) * (1 - spread) ** 3 / ((dist2 + 0.45) * Math.sqrt(dist2));
-            const offset = 3 * ((k * ny + j) * nx + i);
+            const falloff = 1 - spread;
+            const power = (atrium ? 3.4 : 1.95) * (falloff * falloff * falloff) / ((dist2 + 0.45) * Math.sqrt(dist2));
+            const offset = 3 * (k * nx + i);
             values[offset] += dx * power;
             values[offset + 1] += dy * power;
             values[offset + 2] += dz * power;
           }
         }
       }
-    }
-    const pixels2 = new Uint8Array(nx * ny * nz * 4);
-    for (let i = 0, j = 0; i < values.length; i += 3, j += 4) {
-      pixels2[j] = T7.MathUtils.clamp(Math.round(128 + values[i] * 92), 0, 255);
-      pixels2[j + 1] = Math.min(255, Math.round(values[i + 1] * 80));
-      pixels2[j + 2] = T7.MathUtils.clamp(Math.round(128 + values[i + 2] * 92), 0, 255);
-      pixels2[j + 3] = 255;
+      for (let k = 0; k < nz; k++) {
+        let src = 3 * k * nx, dst = 4 * (k * ny + j) * nx;
+        for (let i = 0; i < nx; i++, src += 3, dst += 4) {
+          pixels2[dst] = T7.MathUtils.clamp(Math.round(128 + values[src] * 92), 0, 255);
+          pixels2[dst + 1] = Math.min(255, Math.round(values[src + 1] * 80));
+          pixels2[dst + 2] = T7.MathUtils.clamp(Math.round(128 + values[src + 2] * 92), 0, 255);
+          pixels2[dst + 3] = 255;
+        }
+      }
     }
     return pixels2;
   }
@@ -1636,8 +1720,6 @@
     const compact = matchMedia("(pointer:coarse)").matches || Math.max(innerWidth, innerHeight) <= 900 || navigator.deviceMemory <= 4 || navigator.deviceMemory <= 8 && navigator.hardwareConcurrency <= 8;
     const renderer = new T9.WebGLRenderer({ canvas: canvas2, alpha: false, antialias: true, powerPreference: "high-performance" });
     renderer.toneMapping = T9.AgXToneMapping;
-    const edges = edgeFilter(renderer);
-    const useEdgeFilter = false;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = T9.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
@@ -1649,11 +1731,23 @@
     const manager = new T9.LoadingManager();
     manager.setURLModifier(assetURL);
     const cache = /* @__PURE__ */ new Map(), textures = new T9.TextureLoader(manager);
+    async function readImage(path) {
+      const variant = compact && compactImages[path];
+      if (variant) {
+        const key = "models/compact/" + variant + ".webp";
+        if (!window.villaFiles || window.villaFiles.has(key)) {
+          try {
+            return await textures.loadAsync(key);
+          } catch {
+          }
+        }
+      }
+      return textures.loadAsync(path);
+    }
     const loader = { async loadAsync(path) {
-      const map = await textures.loadAsync(path);
+      const map = await readImage(path);
       const sky2 = path.startsWith("models/sky/");
-      const detailed = sky2 || /^tiles\/|-light\.webp$|\/color\.webp$/.test(path);
-      const limit2 = compact ? detailed ? 1024 : 512 : detailed ? 2048 : 1024;
+      const limit2 = imageLimit(path, compact);
       const { width: width2, height: height2 } = map.image;
       if (Math.max(width2, height2) > limit2 && window.createImageBitmap) {
         const scale = limit2 / Math.max(width2, height2);
@@ -1664,6 +1758,7 @@
           resizeHeight: Math.round(height2 * scale)
         });
       }
+      if (!sky2 && !path.startsWith("tiles/")) map.onUpdate = (texture) => texture.image.close?.();
       return map;
     } };
     const aniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
@@ -1689,45 +1784,49 @@
     }
     const fetchGlb = async (name, report) => {
       const key = asset(name);
-      if (window.villaFiles) {
-        const file = window.villaFiles.get(key);
-        if (!file) throw Error("Missing file " + key);
-        const buf = await file.arrayBuffer();
-        report?.(1);
-        return buf;
-      }
-      const url = assetURL(key);
+      const pack = window.DecompressionStream && packedModels[name];
       for (let attempt = 0; attempt < 2; attempt++) {
+        const path = pack && "models/compact/" + pack.id + ".gz";
+        const packed = path && attempt === 0 && (!window.villaFiles || window.villaFiles.has(path));
         try {
-          const res = await fetch(url, { priority: report ? "high" : "auto" });
+          const source = packed ? path : key;
+          const file = window.villaFiles?.get(source);
+          const res = file ? new Response(file) : await fetch(assetURL(source), { priority: report ? "high" : "auto" });
           if (!res.ok) {
             const err = Error(`Failed to load ${name} (HTTP ${res.status})`);
             if (res.status < 500 || attempt === 1) throw err;
             continue;
           }
-          const total = Number(res.headers.get("Content-Length")) || 0;
-          if (!report || !res.body?.getReader) {
+          const total = packed ? pack.size : file?.size || Number(res.headers.get("Content-Length")) || 0;
+          if (!packed && (!report || !res.body?.getReader)) {
             const buf = await res.arrayBuffer();
             report?.(1);
             return buf;
           }
-          const reader = res.body.getReader();
+          const body = packed && res.headers.get("Content-Encoding") !== "gzip" ? res.body.pipeThrough(new DecompressionStream("gzip")) : res.body;
+          const reader = body.getReader();
           let bytes = new Uint8Array(total), received = 0;
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
             if (received + value.byteLength > bytes.length) {
+              if (packed) {
+                await reader.cancel();
+                throw Error("Unexpected model length: " + name);
+              }
               const larger = new Uint8Array(Math.max(bytes.length * 2, received + value.byteLength));
               larger.set(bytes);
               bytes = larger;
             }
             bytes.set(value, received);
             received += value.byteLength;
-            if (total) report(Math.min(1, received / total));
+            if (total) report?.(Math.min(1, received / total));
           }
+          if (packed && (received !== total || new DataView(bytes.buffer).getUint32(0, true) !== 1179937895))
+            throw Error("Incomplete model: " + name);
           return received === bytes.length ? bytes.buffer : bytes.buffer.slice(0, received);
         } catch (err) {
-          if (attempt === 1 || /HTTP 4\d\d/.test(err.message)) throw err;
+          if (attempt === 1 || !packed && /HTTP 4\d\d/.test(err.message)) throw err;
         }
       }
     };
@@ -1740,11 +1839,11 @@
     }
     async function groundFloor() {
       const names2 = [...new Set(firstRooms.flatMap(printNames))];
-      let loaded = 0, ground = 0, shell2 = 0;
-      const update = () => progress(4 + 9 * ground + shell2 + 5 * loaded / names2.length);
+      let loaded = 0, ground2 = 0, shell2 = 0;
+      const update = () => progress(4 + 9 * ground2 + shell2 + 5 * loaded / names2.length);
       const [base, structure] = await Promise.all([
         fetchGlb("villa.glb", (t) => {
-          ground = t;
+          ground2 = t;
           update();
         }).then((buf) => gltf.parseAsync(buf, "")),
         fetchGlb("villa-shell.glb", (t) => {
@@ -1758,14 +1857,14 @@
         })
       ]);
       base.scene.add(structure.scene);
-      return base;
+      return base.scene;
     }
     const [model2, light, sky, rooms2, plants, reliefIndex] = await Promise.all([
       groundFloor(),
       loader.loadAsync(asset("sky-light.webp")),
       loader.loadAsync("models/sky/bay_sky_equirect.webp"),
       loader.loadAsync(asset("room-light.webp")),
-      gltf.loadAsync(asset("planting.glb")),
+      gltf.loadAsync(asset("planting.glb")).then((g) => g.scene),
       scans
     ]);
     const Texture = light.constructor;
@@ -1830,12 +1929,12 @@
     }
     const surfaces = /* @__PURE__ */ new Map(), library = /* @__PURE__ */ new Map();
     const reveals = tileReveals();
-    const lighting = ceilingLighting(model2.scene);
+    const lighting = ceilingLighting(model2);
     const ceilings = /* @__PURE__ */ new Map();
     const glass = [], fixtures = [], garage = [], entries = [];
     const kitchen = /* @__PURE__ */ new Map();
     function registerMeshes(root, outDetails, outFixtures, outEntries, outMats, outSurfaceKeys) {
-      const localLibrary = root === model2.scene ? library : /* @__PURE__ */ new Map();
+      const localLibrary = root === model2 ? library : /* @__PURE__ */ new Map();
       root.traverse((obj) => {
         if (!obj.isMesh) return;
         if (obj.userData.vehicle) {
@@ -1954,7 +2053,7 @@
       });
     }
     const coreMats = [];
-    registerMeshes(model2.scene, details2, fixtures, entries, coreMats);
+    registerMeshes(model2, details2, fixtures, entries, coreMats);
     await Promise.all(details2);
     progress(23);
     function finishFixtures(list) {
@@ -1967,8 +2066,8 @@
       }
     }
     finishFixtures(fixtures);
-    look.plant(plants.scene, library);
-    scene.add(model2.scene, plants.scene);
+    look.plant(plants, library);
+    scene.add(model2, plants);
     scene.traverse((obj) => {
       if (obj.material?.alphaTest > 0) obj.material.alphaToCoverage = true;
     });
@@ -1996,6 +2095,7 @@
       camera.aspect = w / h;
     }
     resize();
+    const visible = visibility(scene);
     function draw(pose, pan2, tilt2, now = performance.now(), revealing = false) {
       if (revealing && lastView && pan2 === lastView.pan && tilt2 === lastView.tilt && pose.every((v, i) => v === lastView.pose[i]) && !renderer.shadowMap.needsUpdate) {
         ripple(now);
@@ -2010,13 +2110,11 @@
       contact.update(camera);
       contact.active.value = true;
       renderer.render(scene, camera);
-      if (useEdgeFilter) edges.draw();
-      return pool && planar.poolVisible(camera);
+      return pool2 && planar.poolVisible(camera);
     }
     function ripple(now) {
       look.poolTime.value = now * 1e-3;
       renderer.render(scene, camera);
-      if (useEdgeFilter) edges.draw();
     }
     progress(25);
     renderer.shadowMap.needsUpdate = true;
@@ -2026,18 +2124,27 @@
     const contact = contacts(renderer, scene, compact);
     const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
     async function prepare(root, linear, report) {
-      const meshes = [];
+      const meshes = [], seen = /* @__PURE__ */ new Set();
       root.traverse((obj) => {
-        if (obj.isMesh) meshes.push(obj);
+        if (!obj.isMesh) return;
+        const a2 = obj.geometry.attributes;
+        const key = [obj.material.id, !!obj.isInstancedMesh, !!obj.instanceColor, !!a2.tangent, a2.color?.itemSize].join("/");
+        if (!seen.has(key)) {
+          seen.add(key);
+          meshes.push(obj);
+        }
       });
+      const size = report ? 16 : 10;
       let submitted = 0, completed = 0;
       while (submitted < meshes.length) {
         const jobs = [];
-        for (let i = 0; i < 3 && submitted < meshes.length; i++) {
-          if (submitted) await nextFrame();
+        const warmup = linear && report && !submitted;
+        const count = warmup ? 1 : compact ? 2 : 3;
+        for (let i = 0; i < count && submitted < meshes.length; i++) {
+          if (submitted || warmup) await nextFrame();
           if (renderer.getContext().isContextLost()) throw Error("Graphics context lost");
           const batch = new T9.Scene();
-          batch.children = meshes.slice(submitted, submitted + 16);
+          batch.children = meshes.slice(submitted, submitted + (warmup ? 2 : size));
           submitted += batch.children.length;
           const job = linear ? planar.prepare(camera, batch) : renderer.compileAsync(batch, camera, scene);
           jobs.push(job.then(() => {
@@ -2053,19 +2160,19 @@
       const cube = new T9.WebGLCubeRenderTarget(size, { type: renderer.extensions.has("EXT_color_buffer_float") ? T9.HalfFloatType : T9.UnsignedByteType });
       const viewer = new T9.CubeCamera(0.06, 110, cube);
       viewer.position.set(x, y, z);
-      const visible = hidden.filter((o) => o.visible);
+      const visible2 = hidden.filter((o) => o.visible);
       const previous = contact.active.value, restoreDusk = dusk;
       const restore = planar.suspend();
       try {
         contact.active.value = false;
         if (restoreDusk) evening(false);
         if (extra) scene.add(extra);
-        for (const o of visible) o.visible = false;
+        for (const o of visible2) o.visible = false;
         viewer.update(renderer, scene);
       } finally {
         if (extra) scene.remove(extra);
         if (restoreDusk) evening(true);
-        for (const o of visible) o.visible = true;
+        for (const o of visible2) o.visible = true;
         contact.active.value = previous;
         restore();
       }
@@ -2077,15 +2184,15 @@
     const outside = await probe(-1, 2.9, 1.5, 128);
     const inside = await probe(-1, 1.6, -9.5, 128);
     const dining = await probe(-6.31, 1.51, -11.12, 64);
-    const mirrors = /* @__PURE__ */ new Map();
+    const mirrors2 = /* @__PURE__ */ new Map();
     const mirrorRooms = { bath2: ["primary", "bath2"], suites: ["suites", "bath3"] };
     async function captureMirror(zone, room, extra) {
       const [x, y, z] = poses[meta.chapters.find((c2) => c2.id === room).frame];
-      mirrors.set(zone, await probe(x, z, -y, 64, glass, extra));
+      mirrors2.set(zone, await probe(x, z, -y, 64, glass, extra));
     }
     await captureMirror("guest", "bath1");
     await captureMirror("house", "powder");
-    const pool = await probe(0, 0.38, -18.75, 128);
+    const pool2 = await probe(0, 0.38, -18.75, 128);
     for (const mat of kitchen.values()) mat.envMap = dining;
     const carport = await probe(-7.42, 1.14, -1.32, 64, garage);
     for (const obj of garage) {
@@ -2096,15 +2203,15 @@
       for (const [id, mat] of matEntries) {
         const m = materials[id];
         if (m.name === "Silvered mirror") {
-          mat.envMap = mirrors.get(m.zone) || upstairs || inside;
+          mat.envMap = mirrors2.get(m.zone) || upstairs || inside;
           mat.envMapIntensity = 0.83;
         }
         if (mat.transparent || m.surface || m.catalogue) {
           mat.envMap = ["primary", "suites", "upper"].includes(m.zone) ? upstairs || inside : inside;
-          if (/^(bath\d|powder)(\.|$)/.test(m.surface)) mat.envMap = mirrors.get(m.zone) || upstairs || inside;
+          if (/^(bath\d|powder)(\.|$)/.test(m.surface)) mat.envMap = mirrors2.get(m.zone) || upstairs || inside;
           if (m.surface === "kitchen.splash" || m.surface === "island.top") mat.envMap = dining;
           if (["court", "balcony.court"].includes(m.surface) || glass.some((o) => o.material === mat)) mat.envMap = outside;
-          if (m.surface === "pool.deck" || m.name === "Pool | clear water") mat.envMap = pool;
+          if (m.surface === "pool.deck" || m.name === "Pool | clear water") mat.envMap = pool2;
         }
         if (m.surface === "tv" || m.surface === "floor") {
           mat.envMap = inside;
@@ -2113,7 +2220,7 @@
         if (m.surface === "path" || m.surface === "monolith") mat.envMap = outside;
       }
       for (const { obj, data, vanity } of fixList) {
-        obj.material.envMap = vanity ? mirrors.get(data.zone) || upstairs || inside : inside;
+        obj.material.envMap = vanity ? mirrors2.get(data.zone) || upstairs || inside : inside;
         obj.material.envMapIntensity = vanity ? 0.7 : 0.68;
       }
     }
@@ -2175,6 +2282,7 @@
       planar.attach(patch, false);
       contact.attach(patch);
       parent.add(patch);
+      patch.updateMatrixWorld(true);
       return true;
     }
     const recent = /* @__PURE__ */ new Map(), downloading = /* @__PURE__ */ new Map();
@@ -2330,6 +2438,7 @@
         contact.attach(obj);
       });
       await prepare(root, true);
+      root.updateMatrixWorld(true);
       renderer.shadowMap.needsUpdate = true;
       if (level === "primary") {
         upstairs = await probe(-6.25, 5.2, -9.2, 128, glass, root);
@@ -2344,7 +2453,8 @@
       root.traverse((obj) => {
         if (obj.material?.isMeshStandardMaterial) shadeMaterial(obj.material);
       });
-      model2.scene.add(root);
+      model2.add(root);
+      visible.add(root);
       renderer.shadowMap.needsUpdate = true;
       picker.add(root, targets);
       return keys;
@@ -2354,7 +2464,6 @@
       lighting.dispose();
       planar.dispose();
       contact.dispose();
-      edges.dispose();
       for (const probe2 of probes) probe2.dispose();
       renderer.dispose();
       renderer.forceContextLoss();

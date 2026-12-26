@@ -52,6 +52,15 @@ Selecting a tile starts a short ripple using the catalogue preview. The full
 print sharpens in place as it loads. Fast changes keep the latest selection.
 The ripple is skipped when reduced motion is enabled.
 
+The web player streams compressed copies of the villa models when the browser
+supports gzip decompression. It falls back to the original GLBs if needed.
+The offline folder picker can use these same packs. The original model
+exports remain intact. The packs omit fully enclosed triangles and store
+matching opposite sides of opaque car parts as double-sided surfaces.
+Editable wall panels keep their face IDs for previously saved tile choices.
+Compact devices also use smaller copies of selected images at the same
+resolution as the original viewer's resize step. The tile catalogue is unchanged.
+
 HOSTING AND EDITING
 
 Serve index.html, villa.css, brand/, js/ and assets/ together from the same folder.
@@ -68,6 +77,15 @@ room assignments in tools/split-levels.mjs and regenerate the models and print l
     npm ci --prefix tools
     node tools/split-levels.mjs
     node tools/test-tour-loading.mjs
+After changing the models or textures, regenerate the download variants and
+verify them before bundling the player. Use the tools dependencies above.
+    node tools/build-compact.mjs
+    node tools/test-compact.mjs
+The geometry pass runs only at build time. It checks closed solid boundaries,
+both camera routes and the reflection planes. After changing the camera
+paths, probe locations or mirrors, rebuild the packs and check the views.
+Keep assets/models/compact/ and js/palm-compact.js together. Serve the .gz
+files as application/gzip. The browser player handles decompression.
 js/engine.js includes Three.js, GLTFLoader, Reflector and MeshoptDecoder.
 After editing the player modules, rebuild js/offline.js with a locally installed
 esbuild CLI from the villa folder before previewing or deploying.

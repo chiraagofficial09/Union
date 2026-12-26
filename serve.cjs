@@ -4,12 +4,12 @@ const path=require('node:path');
 const http=require('node:http');
 const {spawn}=require('node:child_process');
 const types={html:'text/html; charset=utf-8',css:'text/css',js:'text/javascript',json:'application/json',
-  webp:'image/webp',svg:'image/svg+xml',woff2:'font/woff2',glb:'model/gltf-binary'};
+  webp:'image/webp',svg:'image/svg+xml',woff2:'font/woff2',glb:'model/gltf-binary',gz:'application/gzip'};
 const server=http.createServer((req,res)=>{
   const name=req.url.split('?')[0].slice(1)||'index.html';
   const mime=types[name.split('.').pop()];
   if(!['GET','HEAD'].includes(req.method)||!mime||
-    !/^(?:index\.html|villa\.css|(?:assets|js|brand)\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:webp|svg|woff2|glb|js|json))$/.test(name)){
+    !/^(?:index\.html|villa\.css|(?:assets|js|brand)\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:webp|svg|woff2|glb|js|json)|assets\/models\/compact\/[a-f0-9]{16}\.gz)$/.test(name)){
     res.writeHead(404);res.end();return;
   }
   const file=path.join(__dirname,name);

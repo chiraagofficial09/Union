@@ -1,5 +1,7 @@
 const T=window.Villa3D;
-import {edgeFilter} from './palm-edge-filter.js';
+import {compactImages,packedModels} from './palm-compact.js';
+import {imageLimit} from './palm-image-size.js';
+import {visibility} from './palm-visibility.js';
 import {applyFinishes,tileJoints} from './palm-finishes.js';
 import {surfacePicker,patchGeometry} from './palm-picking.js';
 import {finishKitchen} from './palm-kitchen.js';
@@ -26,8 +28,6 @@ export async function createLive(canvas,progress,meta){
     navigator.deviceMemory<=4||(navigator.deviceMemory<=8&&navigator.hardwareConcurrency<=8);
   const renderer=new T.WebGLRenderer({canvas,alpha:false,antialias:true,powerPreference:'high-performance'});
   renderer.toneMapping=T.AgXToneMapping;
-  const edges=edgeFilter(renderer);
-  const useEdgeFilter=false; // Hardware MSAA is active; copyFramebufferToTexture stalls every frame.
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.type=T.PCFShadowMap;
   renderer.shadowMap.autoUpdate=false;
@@ -41,11 +41,21 @@ export async function createLive(canvas,progress,meta){
   const cache=new Map(),textures=new T.TextureLoader(manager);
   // Budget decoded texture and environment-map memory on modest hardware.
   // Keep the tile and lighting maps sharper than the decorative surface grain.
+  async function readImage(path){
+    const variant=compact&&compactImages[path];
+    if(variant){
+      const key='models/compact/'+variant+'.webp';
+      if(!window.villaFiles||window.villaFiles.has(key)){
+        try{return await textures.loadAsync(key);}
+        catch{/* A cached page or older ZIP may only have the original. */}
+      }
+    }
+    return textures.loadAsync(path);
+  }
   const loader={async loadAsync(path){
-    const map=await textures.loadAsync(path);
+    const map=await readImage(path);
     const sky=path.startsWith('models/sky/');
-    const detailed=sky||/^tiles\/|-light\.webp$|\/color\.webp$/.test(path);
-    const limit=compact?(detailed?1024:512):(detailed?2048:1024);
+    const limit=imageLimit(path,compact);
     const {width,height}=map.image;
     if(Math.max(width,height)>limit&&window.createImageBitmap){
       const scale=limit/Math.max(width,height);
@@ -55,6 +65,9 @@ export async function createLive(canvas,progress,meta){
         resizeWidth:Math.round(width*scale),resizeHeight:Math.round(height*scale)
       });
     }
+    // These static textures are uploaded once. Catalogue images can be
+    // cloned and re-uploaded later, so keep their shared sources available.
+    if(!sky&&!path.startsWith('tiles/'))map.onUpdate=texture=>texture.image.close?.();
     return map;
   }};
   const aniso=Math.min(renderer.capabilities.getMaxAnisotropy(),8);
@@ -82,45 +95,52 @@ export async function createLive(canvas,progress,meta){
   }
   const fetchGlb=async (name,report)=>{
     const key=asset(name);
-    if(window.villaFiles){
-      const file=window.villaFiles.get(key);
-      if(!file)throw Error('Missing file '+key);
-      const buf=await file.arrayBuffer();
-      report?.(1);
-      return buf;
-    }
-    const url=assetURL(key);
+    // Stream into one GLB buffer, with the original as a fallback for
+    // unsupported browsers, older offline folders and failed transfers.
+    const pack=window.DecompressionStream&&packedModels[name];
     for(let attempt=0;attempt<2;attempt++){
+      const path=pack&&'models/compact/'+pack.id+'.gz';
+      const packed=path&&attempt===0&&(!window.villaFiles||window.villaFiles.has(path));
       try{
-        const res=await fetch(url,{priority:report?'high':'auto'});
+        const source=packed?path:key;
+        const file=window.villaFiles?.get(source);
+        const res=file?new Response(file):await fetch(assetURL(source),{priority:report?'high':'auto'});
         if(!res.ok){
           const err=Error(`Failed to load ${name} (HTTP ${res.status})`);
           if(res.status<500||attempt===1)throw err;
           continue;
         }
-        const total=Number(res.headers.get('Content-Length'))||0;
-        if(!report||!res.body?.getReader){
+        const total=packed?pack.size:file?.size||Number(res.headers.get('Content-Length'))||0;
+        if(!packed&&(!report||!res.body?.getReader)){
           const buf=await res.arrayBuffer();
           report?.(1);
           return buf;
         }
-        const reader=res.body.getReader();
+        const body=packed&&res.headers.get('Content-Encoding')!=='gzip'
+          ?res.body.pipeThrough(new DecompressionStream('gzip')):res.body;
+        const reader=body.getReader();
         let bytes=new Uint8Array(total),received=0;
         while(true){
           const {done,value}=await reader.read();
           if(done)break;
           if(received+value.byteLength>bytes.length){
+            if(packed){
+              await reader.cancel();
+              throw Error('Unexpected model length: '+name);
+            }
             const larger=new Uint8Array(Math.max(bytes.length*2,received+value.byteLength));
             larger.set(bytes);
             bytes=larger;
           }
           bytes.set(value,received);
           received+=value.byteLength;
-          if(total)report(Math.min(1,received/total));
+          if(total)report?.(Math.min(1,received/total));
         }
+        if(packed&&(received!==total||new DataView(bytes.buffer).getUint32(0,true)!==0x46546c67))
+          throw Error('Incomplete model: '+name);
         return received===bytes.length?bytes.buffer:bytes.buffer.slice(0,received);
       }catch(err){
-        if(attempt===1||/HTTP 4\d\d/.test(err.message))throw err;
+        if(attempt===1||(!packed&&/HTTP 4\d\d/.test(err.message)))throw err;
       }
     }
   };
@@ -141,11 +161,12 @@ export async function createLive(canvas,progress,meta){
       ...names.map(async name=>{await loadPrint(name);loaded++;update();})
     ]);
     base.scene.add(structure.scene);
-    return base;
+    // Only retain scene objects, not the GLTF parser and its binary caches.
+    return base.scene;
   }
   const [model,light,sky,rooms,plants,reliefIndex]=await Promise.all([
     groundFloor(),loader.loadAsync(asset('sky-light.webp')),loader.loadAsync('models/sky/bay_sky_equirect.webp'),
-    loader.loadAsync(asset('room-light.webp')),gltf.loadAsync(asset('planting.glb')),scans
+    loader.loadAsync(asset('room-light.webp')),gltf.loadAsync(asset('planting.glb')).then(g=>g.scene),scans
   ]);
   // The bundled engine exposes TextureLoader but not its Texture class.
   const Texture=light.constructor;
@@ -212,14 +233,14 @@ export async function createLive(canvas,progress,meta){
   }
   const surfaces=new Map(),library=new Map();
   const reveals=tileReveals();
-  const lighting=ceilingLighting(model.scene);
+  const lighting=ceilingLighting(model);
   const ceilings=new Map();
   const glass=[],fixtures=[],garage=[],entries=[];
   const kitchen=new Map();
   function registerMeshes(root,outDetails,outFixtures,outEntries,outMats,outSurfaceKeys){
     // The stair finish also occurs upstairs. Keep material hooks local to
     // each level so loading upstairs never re-patches an existing shader.
-    const localLibrary=root===model.scene?library:new Map();
+    const localLibrary=root===model?library:new Map();
     root.traverse(obj=>{
       if(!obj.isMesh)return;
       if(obj.userData.vehicle){
@@ -328,7 +349,7 @@ export async function createLive(canvas,progress,meta){
     });
   }
   const coreMats=[];
-  registerMeshes(model.scene,details,fixtures,entries,coreMats);
+  registerMeshes(model,details,fixtures,entries,coreMats);
   await Promise.all(details);
   progress(23);
   // The originals share material IDs with other furniture. Keep the local
@@ -343,8 +364,8 @@ export async function createLive(canvas,progress,meta){
     }
   }
   finishFixtures(fixtures);
-  look.plant(plants.scene,library);
-  scene.add(model.scene,plants.scene);
+  look.plant(plants,library);
+  scene.add(model,plants);
   // Multisample coverage softens cut-out leaf edges without softening the tile prints.
   scene.traverse(obj=>{
     if(obj.material?.alphaTest>0)obj.material.alphaToCoverage=true;
@@ -374,6 +395,7 @@ export async function createLive(canvas,progress,meta){
     camera.aspect=w/h;
   }
   resize();
+  const visible=visibility(scene);
   function draw(pose,pan,tilt,now=performance.now(),revealing=false){
     // During a stationary ripple the depth and reflection buffers can be
     // reused. The final frame always refreshes both with the new finish.
@@ -391,7 +413,6 @@ export async function createLive(canvas,progress,meta){
     contact.update(camera);
     contact.active.value=true;
     renderer.render(scene,camera);
-    if(useEdgeFilter)edges.draw();
     return pool&&planar.poolVisible(camera);
   }
   // The room and camera are still. Keep the previous reflection and contact
@@ -399,7 +420,6 @@ export async function createLive(canvas,progress,meta){
   function ripple(now){
     look.poolTime.value=now*.001;
     renderer.render(scene,camera);
-    if(useEdgeFilter)edges.draw();
   }
   progress(25);
   renderer.shadowMap.needsUpdate=true;
@@ -413,18 +433,28 @@ export async function createLive(canvas,progress,meta){
   // Queuing the whole villa in one compileAsync call can still block input
   // while the driver creates the programs. Share the work across frames.
   async function prepare(root,linear,report){
-    const meshes=[];
-    root.traverse(obj=>{if(obj.isMesh)meshes.push(obj);});
-    // Keep a few batches in flight so independent shaders can compile in
-    // parallel. Yield between submissions to keep the preview interactive.
+    const meshes=[],seen=new Set();
+    root.traverse(obj=>{
+      if(!obj.isMesh)return;
+      // Repeated pieces often share a material. Instancing, tangents and
+      // vertex alpha can still select different shader programs.
+      const a=obj.geometry.attributes;
+      const key=[obj.material.id,!!obj.isInstancedMesh,!!obj.instanceColor,!!a.tangent,a.color?.itemSize].join('/');
+      if(!seen.has(key)){seen.add(key);meshes.push(obj);}
+    });
+    // Let the first environment conversion finish before queueing more
+    // programs. Limit concurrent work on shared-memory GPUs and during walks.
+    const size=report?16:10;
     let submitted=0,completed=0;
     while(submitted<meshes.length){
       const jobs=[];
-      for(let i=0;i<3&&submitted<meshes.length;i++){
-        if(submitted)await nextFrame();
+      const warmup=linear&&report&&!submitted;
+      const count=warmup?1:compact?2:3;
+      for(let i=0;i<count&&submitted<meshes.length;i++){
+        if(submitted||warmup)await nextFrame();
         if(renderer.getContext().isContextLost())throw Error('Graphics context lost');
         const batch=new T.Scene();
-        batch.children=meshes.slice(submitted,submitted+16);
+        batch.children=meshes.slice(submitted,submitted+(warmup?2:size));
         submitted+=batch.children.length;
         const job=linear?planar.prepare(camera,batch):renderer.compileAsync(batch,camera,scene);
         jobs.push(job.then(()=>{
@@ -564,6 +594,7 @@ export async function createLive(canvas,progress,meta){
     planar.attach(patch,false);
     contact.attach(patch);
     parent.add(patch);
+    patch.updateMatrixWorld(true);
     return true;
   }
   // Keep just the last few full prints for fast switching. Materials have
@@ -713,6 +744,7 @@ export async function createLive(canvas,progress,meta){
       contact.attach(obj);
     });
     await prepare(root,true);
+    root.updateMatrixWorld(true);
     renderer.shadowMap.needsUpdate=true;
     if(level==='primary'){
       upstairs=await probe(-6.25,5.2,-9.2,128,glass,root);
@@ -728,7 +760,8 @@ export async function createLive(canvas,progress,meta){
     root.traverse(obj=>{
       if(obj.material?.isMeshStandardMaterial)shadeMaterial(obj.material);
     });
-    model.scene.add(root);
+    model.add(root);
+    visible.add(root);
     renderer.shadowMap.needsUpdate=true;
     picker.add(root,targets);
     return keys;
@@ -738,7 +771,6 @@ export async function createLive(canvas,progress,meta){
     lighting.dispose();
     planar.dispose();
     contact.dispose();
-    edges.dispose();
     for(const probe of probes)probe.dispose();
     renderer.dispose();
     renderer.forceContextLoss();

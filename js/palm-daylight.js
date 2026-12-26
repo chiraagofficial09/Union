@@ -259,6 +259,10 @@ export function daylight(loader,anisotropy,scans){
       t.flipY=false;
       t.wrapS=t.wrapT=T.RepeatWrapping;
       t.anisotropy=Math.min(4,anisotropy);
+      // Roughness reads green only, so an RG8 upload keeps the original
+      // sampled value at every pixel while halving the GPU allocation.
+      // The minimal engine bundle omits the named Three.js RGFormat export.
+      if(url.endsWith('/orm_1k.webp'))t.format=T.RGFormat??1030;
       return t;
     }).catch(error=>{loads.delete(url);throw error;}));
     return loads.get(url);
