@@ -237,7 +237,7 @@ export function daylight(loader,anisotropy,scans){
       t.wrapS=t.wrapT=T.RepeatWrapping;
       t.anisotropy=Math.min(4,anisotropy);
       return t;
-    }));
+    }).catch(error=>{loads.delete(url);throw error;}));
     return loads.get(url);
   }
   async function relief(data){

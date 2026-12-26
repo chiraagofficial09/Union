@@ -31,6 +31,17 @@ Use Rotate 90° to turn an applied tile or Original finish to reset the selected
 The options menu switches lighting, compares original tiles and saves a room image.
 Your tile choices are stored in this browser when local storage is enabled.
 
+LOADING
+
+The opening screen stays visible while the complete furnished ground floor,
+kitchen, pool, upper structure, lighting, reflections and saved tiles are prepared.
+At 70% the villa opens at full quality with tile editing available. The remaining
+30% covers upstairs furniture. Both tours load the family lounge with the stairs
+because it is visible from the landing. The Short Tour loads the front bedrooms
+last, after its own stops. Direct links to upper rooms also
+wait for their furniture before the first view. If a room is still loading during
+a walk the camera waits at the last ready view.
+
 HOSTING AND EDITING
 
 Serve index.html, villa.css, brand/, js/ and assets/ together from the same folder.
@@ -39,6 +50,13 @@ needed to run the villa. The launcher and serve.cjs are for desktop use only.
 To preview edits, run node serve.cjs and open the local address it prints.
 
 The hosted player loads js/palm-live.js and its source modules directly.
+The player uses villa.glb for the ground floor, planting.glb for the landscape
+and villa-shell.glb for the upper structure. The other room models are generated
+from villa-upper.glb. Keep both original exports. After changing them, check the
+room assignments in tools/split-levels.mjs and regenerate the models and print lists.
+    npm ci --prefix tools
+    node tools/split-levels.mjs
+    node tools/test-tour-loading.mjs
 js/engine.js includes Three.js, GLTFLoader, Reflector and MeshoptDecoder.
 js/offline.js is the classic-script build for opening a local file. After editing the player
 modules, refresh that copy with a locally installed Rolldown CLI from the villa folder.

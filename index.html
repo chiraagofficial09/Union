@@ -55,7 +55,7 @@
       <div class="actions">
         <button class="circle glass" id="home" title="Reset view" aria-label="Reset view"><svg><use href="#orient"/></svg></button>
         <div id="details" class="glass" role="status" hidden>
-          <span>Loading full villa</span>
+          <span>Loading room</span>
           <button hidden>Retry</button>
         </div>
         <button id="edit" aria-label="Change tiles" aria-expanded="false" aria-controls="studio"><span id="sample"></span><span class="edit-label"><span>Change </span>tiles</span></button>
@@ -80,31 +80,18 @@
       </div>
     </aside>
     <div id="loading" role="status" aria-live="polite">
-      <div class="loader-bg" aria-hidden="true">
-        <div class="loader-orb orb-a"></div>
-        <div class="loader-orb orb-b"></div>
-        <svg class="loader-blueprint" viewBox="0 0 800 320" preserveAspectRatio="xMidYMid slice">
-          <path d="M60 250 H740 M120 250 V150 H360 V110 H620 V250 M360 150 H620 M180 250 V185 H290 V250 M430 250 V180 H550 V250 M150 150 L150 120 H340 V150 M400 110 V88 H595 V110 M620 175 H700 V250" pathLength="100"/>
-          <path class="bp-detail" d="M210 150 V120 M270 150 V120 M460 110 V88 M520 110 V88 M235 185 V250 M490 180 V250 M120 200 H180 M620 212 H700" pathLength="100"/>
-        </svg>
-      </div>
       <div class="loader-card">
-        <div class="loader-emblem">
-          <svg class="loader-ring" viewBox="0 0 140 140" aria-hidden="true">
-            <circle class="ring-orbit" cx="70" cy="70" r="66"/>
-            <circle class="ring-track" cx="70" cy="70" r="56"/>
-            <circle class="ring-progress" cx="70" cy="70" r="56" pathLength="100"/>
-            <circle class="ring-arc" cx="70" cy="70" r="56" pathLength="100"/>
-          </svg>
-          <img class="loader-icon" src="brand/union-icon.svg" alt="">
-        </div>
         <img class="wordmark" src="brand/union.svg" alt="Union Ceramic">
-        <h2 class="loader-quote">Great things take time.</h2>
-        <p class="loader-eyebrow">Preparing the full realistic villa · Both floors</p>
-        <div class="loader-bar" aria-hidden="true"><div class="loader-fill"></div></div>
-        <div class="loader-meta">
-          <span id="message">Preparing your villa</span>
-          <span id="percent">0%</span>
+        <div class="loader-model" aria-hidden="true">
+          <svg id="architecture" viewBox="0 0 1000 460" fill="none" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+        <h2 class="loader-quote">Great things <em>take time.</em></h2>
+        <div class="loader-meter">
+          <div class="loader-bar" aria-hidden="true"><div class="loader-fill"></div></div>
+          <div class="loader-meta">
+            <span id="message">Preparing your villa</span>
+            <span id="percent">0%</span>
+          </div>
         </div>
         <progress max="100" value="0" class="sr-only"></progress>
         <button id="chooseFiles" hidden>Choose assets folder</button>
@@ -113,6 +100,7 @@
       </div>
     </div>
   </main>
+  <script src="js/villa-loading.js"></script>
   <script src="js/start.js"></script>
 </body>
 </html>

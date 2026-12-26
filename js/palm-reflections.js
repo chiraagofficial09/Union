@@ -164,11 +164,13 @@ export function reflections(renderer,scene,mobile){
   }
   // Reflections render in linear colour. The screen's tone-mapped shader
   // programs cannot be reused for this pass when a new plane comes into view.
-  async function prepare(camera){
+  function prepare(camera,root=scene){
     const previous=renderer.getRenderTarget();
     try{
       renderer.setRenderTarget(reflected);
-      await renderer.compileAsync(scene,camera);
+      // compileAsync queues work synchronously. Restore the target before
+      // awaiting it so the active tour never draws into this texture.
+      return renderer.compileAsync(root,camera,scene);
     }finally{
       renderer.setRenderTarget(previous);
     }
@@ -180,7 +182,12 @@ export function reflections(renderer,scene,mobile){
     const glazing=p.z< -7.3 && p.x> -7.55 && p.x<4.65;
     return (terrace||glazing) && frustum.intersectsBox(poolBox);
   }
-  return {prepare,attach,update,poolVisible,dispose(){
+  function suspend(){
+    const values=Object.values(weights).map(w=>w.value);
+    for(const w of Object.values(weights))w.value=0;
+    return ()=>Object.values(weights).forEach((w,i)=>w.value=values[i]);
+  }
+  return {prepare,attach,update,poolVisible,suspend,dispose(){
     target.geometry.dispose();
     target.dispose();
     blank.dispose();

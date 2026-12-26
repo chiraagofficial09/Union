@@ -1,5 +1,6 @@
 import {createLive} from './palm-live-scene.js';
 import {buildRoute,rooms,highlights,sharedFrames} from './palm-live-route.js';
+import {firstRooms,openingPercent,roomLevels,stopAt,upcoming} from './palm-tour-loading.js';
 import {COLLECTION} from './collection.js';
 import {assetURL} from './assets.js';
 import {arrivalTitle,dolly} from './camera-motion.js';
@@ -36,10 +37,12 @@ const touch=matchMedia('(pointer:coarse)').matches;
 const clamp=(v,min,high)=>Math.min(high,Math.max(min,v));
 const thumb=t=>assetURL('tiles/'+t.id+'/sm_diff.webp');
 let model,route,shortRoute,fullRoute,chapter=-1,active,drag=null,picked=null,pickOrigin=null;
-let entrance,queuedStop=null;
 const details=$('#details');
-// Both routes follow the same rail through the kitchen, before the pool.
-const entranceEnd=()=>route.timeAt(225);
+const ready=new Set(),failed=new Set();
+let waiting=null,loadingRoom=false,idleScheduled=false,direction=1,opened=false;
+function missingRoom(path,time){
+  return roomLevels(path.stops[stopAt(path,time)]).find(level=>!ready.has(level));
+}
 let pos=0,goal=0,pan=0,tilt=0,head=0,pitch=0,frame=0,last=0;
 let velocity=0,move=null,pending=null,playing=null,programY=-1;
 let lastWheel=-Infinity,gliding=false;
@@ -65,7 +68,6 @@ function updateTourButtons(){
 }
 function cancel(){
   const changed=playing||pending;
-  queuedStop=null;
   playing=pending=move=null;
   if(changed)updateTourButtons();
 }
@@ -74,6 +76,7 @@ function pause(){
   velocity=0;
   goal=pos;
   follow();
+  if(waiting)showWaiting(null);
 }
 function togglePlay(){
   if(!route)return;
@@ -90,6 +93,7 @@ function togglePlay(){
 function setRoute(next,time){
   route=next;
   pos=goal=time;
+  direction=time===route.duration?-1:1;
   velocity=0;
   move=pending=null;
   chapter=-1;
@@ -154,7 +158,7 @@ function showAreas(surface=null,origin=null){
   }
 }
 function selectAt(x,y){
-  if(!model){notify('Tile editing opens with the full villa');return;}
+  if(!opened)return;
   const selection=model.pick(x,y);
   if(!selection){
     if(picked)studioOpen(false);
@@ -175,28 +179,41 @@ function paint(now){
   frame=0;
   const dt=last?clamp((now-last)/1000,.001,.04):1/60;
   last=now;
-  const stopped=entrance&&pos>=entranceEnd()&&playing;
-  if(playing&&!stopped){
+  const before=pos,animation=playing||move;
+  if(playing){
     playing.age+=dt;
     const {from,end,age,duration}=playing;
     const t=dolly(age/duration,Math.min(.24,.65/duration));
     pos=goal=age>=duration?end:from+(end-from)*t;
-    if(entrance)pos=goal=Math.min(pos,entranceEnd());
-    follow();
-    if(age>=duration)cancel();
   }else if(move){
     move.age+=dt;
     const t=Math.min(1,move.age/move.duration);
     pos=move.from+(goal-move.from)*dolly(t,Math.min(.24,.46/move.duration));
-    if(t===1){move=null;pos=goal;}
-    follow();
+    if(t===1)pos=goal;
   }else if(reduced.matches){
     pos=goal;velocity=0;
   }else{
     const advance=gliding?glideWheel:advanceWalk;
     [pos,velocity]=advance(pos,goal,velocity,dt);
   }
-  if(pending&&pos===goal){
+  // Hold at the last furnished frame if the user outruns a background load.
+  // Pause the animation clock too, so resuming never skips part of the tour.
+  const previousDirection=direction;
+  if(pos!==before)direction=Math.sign(pos-before);
+  const level=missingRoom(route,pos)||
+    (pending&&pos===goal?missingRoom(pending.next,pending.time):null);
+  const stopped=!!level;
+  if(stopped){
+    pos=before;
+    velocity=0;
+    if(animation)animation.age-=dt;
+    if(playing)goal=pos;
+    if(!loadingRoom&&!failed.has(level))loadRoom(level);
+  }else if(playing&&playing.age>=playing.duration)cancel();
+  else if(move&&pos===goal)move=null;
+  showWaiting(level);
+  if(animation||stopped)follow();
+  if(!stopped&&pending&&pos===goal){
     const {next,time,resume}=pending;
     setRoute(next,time);
     if(resume)togglePlay();
@@ -205,7 +222,7 @@ function paint(now){
   pan=reduced.matches?head:turnAngle(pan,head,dt,drag);
   tilt=reduced.matches?pitch:turnAngle(tilt,pitch,dt,drag);
   const revealing=model?.updateReveals(now,reduced.matches);
-  const poolInView=(model||entrance).draw(route.at(pos),pan,tilt,reduced.matches?0:now);
+  const poolInView=model.draw(route.at(pos),pan,tilt,reduced.matches?0:now);
   if(capture){
     capture=false;
     const filename='Union-Ceramic-Villa-'+route.stops[chapter].id+'.jpg';
@@ -218,10 +235,12 @@ function paint(now){
       setTimeout(()=>URL.revokeObjectURL(a.href),5000);
     },'image/jpeg',.97);
   }
-  const index=route.stops.findLastIndex(s=>pos>=s.start);
-  if(chapter!==index)showRoom(index);
+  const index=stopAt(route,pos);
+  const changed=chapter!==index;
+  if(changed)showRoom(index);
+  if(changed||direction!==previousDirection)prefetchRooms();
   canvas.dataset.position=pos.toFixed(3);
-  if(revealing||(playing&&!stopped)||pos!==goal||head!==pan||tilt!==pitch)schedule();
+  if(revealing||(!stopped&&(playing||pos!==goal))||head!==pan||tilt!==pitch)schedule();
   else if(poolInView&&!reduced.matches)waterFrame=requestAnimationFrame(animateWater);
 }
 function animateWater(now){
@@ -246,23 +265,16 @@ function jump(value){
   if(!route)return;
   if(picked)studioOpen(false);
   cancel();
-  if(entrance&&value>entranceEnd()){
-    queuedStop=value;
-    goal=pos;
-    velocity=0;
-    follow();
-    notify('This room will open when the full villa is ready');
-    return;
-  }
   goal=clamp(value,0,route.duration);
+  const level=missingRoom(route,goal);
+  if(level)failed.delete(level);
   velocity=0;
   const distance=Math.abs(pos-goal);
   if(distance>.04&&!reduced.matches){
     move={from:pos,age:0,duration:.42+distance*.46};
   }else{
-    pos=goal;
-    scrollTo(0,Math.round(goal*pixels));
-    programY=scrollY;
+    if(!level)pos=goal;
+    follow();
   }
   head=pitch=0;
   schedule();
@@ -430,12 +442,12 @@ addEventListener('scroll',()=>{
   if(!route||Math.abs(scrollY-programY)<.6)return;
   gliding=performance.now()-lastWheel<120;
   drag=null;
-  const next=clamp(scrollY/pixels,0,entrance?entranceEnd():route.duration);
+  const next=clamp(scrollY/pixels,0,route.duration);
   if(roomPicker.matches(':popover-open'))roomPicker.hidePopover();
   const previous=move||playing?pos:goal;
   programY=-1;
   cancel();
-  goal=reduced.matches?next:scrollTarget(pos,previous,next,entrance?entranceEnd():route.duration);
+  goal=reduced.matches?next:scrollTarget(pos,previous,next,route.duration);
   // Keep native scroll in sync when ignoring excess momentum or reversing.
   if(Math.abs(goal*pixels-scrollY)>.5){
     scrollTo(0,Math.round(goal*pixels));
@@ -446,7 +458,7 @@ addEventListener('scroll',()=>{
 },{passive:true});
 addEventListener('resize',()=>{
   if(!route||!canvas.clientWidth||!canvas.clientHeight)return;
-  (model||entrance).resize();
+  model.resize();
   schedule();
 });
 addEventListener('keydown',e=>{
@@ -469,7 +481,7 @@ function fail(error){
 }
 canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fail(Error('Graphics context lost'));});
 canvas.addEventListener('webglcontextrestored',()=>location.reload());
-async function restoreFinishes(scene){
+async function restoreFinishes(scene,keys=[...scene.surfaces.keys()]){
   // A saved tile may refer to geometry from an older pack. The rest of the
   // tour should still load if a particular finish is no longer available.
   async function restoreFinish(key){
@@ -478,24 +490,91 @@ async function restoreFinishes(scene){
     try{await scene.finish(key,tile,!!selections[nameFor(key)].rotate);}
     catch{delete selections[nameFor(key)];}
   }
-  for(const key of Object.keys(selections))if(key.startsWith('panel~'))scene.restore(key);
-  await Promise.all([...scene.surfaces.keys()].filter(tileFor).map(restoreFinish));
+  for(const key of Object.keys(selections)){
+    if(key.startsWith('panel~')&&!scene.surfaces.has(key)&&scene.restore(key))keys.push(key);
+  }
+  await Promise.all(keys.filter(tileFor).map(restoreFinish));
 }
-function showEntrance(on){
-  $('#edit').hidden=on;
-  $('#tools').disabled=on;
-  details.hidden=!on;
+function showWaiting(level){
+  if(waiting===level&&(!level||$('#details button').hidden===!failed.has(level)))return;
+  waiting=level;
+  details.hidden=!level;
+  $('#edit').hidden=!!level;
+  if(!level)return;
+  const name=level==='suites'?'bedrooms':rooms[level][0].toLowerCase();
+  $('#details span').textContent=failed.has(level)?'Could not load '+name:'Loading '+name;
+  $('#details button').hidden=!failed.has(level);
+}
+$('#details button').onclick=()=>{
+  if(waiting){failed.delete(waiting);schedule();}
+};
+async function loadRoom(level){
+  loadingRoom=true;
+  failed.delete(level);
+  if(waiting===level)showWaiting(level);
+  try{
+    const keys=await model.loadLevel(level);
+    await restoreFinishes(model,keys);
+    if(!$('#after').hidden){model.originals(false);model.originals(true);}
+    ready.add(level);
+    performance.mark('villa-'+level);
+    if(opened)updateBackgroundProgress();
+    return true;
+  }catch(error){
+    console.error('Could not load '+level,error);
+    failed.add(level);
+    return false;
+  }finally{
+    loadingRoom=false;
+    schedule();
+    prefetchRooms();
+  }
+}
+function updateBackgroundProgress(){
+  const furniture=upcoming(route,chapter,direction).filter(key=>!firstRooms.includes(key));
+  const count=furniture.filter(key=>ready.has(key)).length;
+  const ratio=furniture.length?count/furniture.length:1;
+  setProgress(openingPercent+(100-openingPercent)*ratio);
+}
+function prefetchRooms(){
+  if(!opened||loadingRoom||idleScheduled)return;
+  idleScheduled=true;
+  function next(){
+    idleScheduled=false;
+    if(loadingRoom||waiting)return;
+    const levels=upcoming(route,chapter,direction);
+    const level=levels.find(key=>!ready.has(key)&&!failed.has(key));
+    if(level)loadRoom(level);
+  }
+  if(window.requestIdleCallback)requestIdleCallback(next,{timeout:350});
+  else requestAnimationFrame(next);
 }
 let lastPercent=0;
 function setProgress(n,text){
-  const v=Math.max(lastPercent,Math.min(100,Math.round(n)));
+  const v=Math.max(opened?openingPercent:lastPercent,Math.min(100,Math.round(n)));
   lastPercent=v;
   const loading=$('#loading');
   loading.style.setProperty('--progress',String(v));
+  if(!opened){
+    // These are the same milestones as the model, lighting and reflection passes.
+    if(v>=4)loading.classList.add('has-site');
+    if(v>=27)loading.classList.add('has-frame');
+    if(v>=32)loading.classList.add('has-glass');
+    if(v>=36)loading.classList.add('has-screens');
+    if(v>=42)loading.classList.add('has-light');
+    if(v>=56)loading.classList.add('has-finish');
+  }
   $('progress').value=v;
   const pct=$('#percent');
   if(pct)pct.textContent=v+'%';
   if(text)$('#message').textContent=text;
+}
+const afterPaint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+async function reveal(){
+  await afterPaint();
+  const loading=$('#loading');
+  loading.classList.add('ready');
+  setTimeout(()=>{if(loading.classList.contains('ready'))loading.hidden=true;},reduced.matches?0:800);
 }
 async function init(){
   setProgress(2,'Preparing your villa');
@@ -510,27 +589,41 @@ async function init(){
   const full=['long','full'].includes(options.get('tour'))||(Object.hasOwn(rooms,id)&&!highlights.includes(id));
   const start=full?fullRoute:shortRoute;
   const time=start.stops.find(s=>s.id===id)?.time||0;
-  setProgress(4,'Downloading full 3D architecture');
-  const complete=await createLive(canvas,n=>{
-    const label=n<48?'Downloading full 3D architecture'
-      :n<72?'Loading marble, stone & finishes'
-      :n<82?'Assembling both floors'
-      :n<94?'Crafting daylight & reflections'
-      :'Perfecting every surface';
+  // Keep controls and camera inactive until the furnished ground floor,
+  // its lighting, reflections and the saved finishes are ready to draw.
+  model=await createLive(canvas,n=>{
+    const label=n<27?'Loading the villa and furniture'
+      :n<32?'Applying tiles and finishes'
+      :n<42?'Setting up daylight'
+      :n<56?'Preparing reflections'
+      :'Finishing the ground floor';
     setProgress(n,label);
   },meta);
-  setProgress(96,'Applying saved finishes');
-  await restoreFinishes(complete);
-  model=complete;
-  setRoute(start,time);
-  showEntrance(false);
-  // Render the very first complete frame behind the loading curtain before fading out.
+  setProgress(68,'Applying saved finishes');
+  await restoreFinishes(model);
+  for(const level of firstRooms)ready.add(level);
+  model.resize();
+  const stop=start.stops[stopAt(start,time)];
+  // Render the actual villa behind the loader, including the pool and the
+  // upstairs facade. Upper furniture is requested only after this frame.
+  setProgress(69,'Preparing your view');
+  model.draw(start.at(0),0,0);
+  await afterPaint();
+  performance.mark('villa-ground');
+  setProgress(openingPercent,'Ground floor ready');
+  let available=true;
+  for(const level of roomLevels(stop)){
+    if(ready.has(level))continue;
+    setProgress(openingPercent,'Opening '+stop.title);
+    if(!await loadRoom(level)){available=false;break;}
+  }
+  setRoute(start,available?time:0);
   paint(performance.now());
-  setProgress(100,'Welcome inside');
-  performance.mark('villa-full');
-  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-  const loading=$('#loading');
-  loading.classList.add('ready');
-  setTimeout(()=>{loading.hidden=true;},reduced.matches?0:800);
+  await reveal();
+  opened=true;
+  performance.mark('villa-open');
+  if(!available)notify('Room unavailable. Choose it again to retry.');
+  updateBackgroundProgress();
+  prefetchRooms();
 }
 init().catch(fail);
