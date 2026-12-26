@@ -10,7 +10,7 @@
     // Browsers can block web fonts opened directly from the extracted folder.
     if(location.protocol==='file:')document.documentElement.style.fontFamily='system-ui, sans-serif';
   </script>
-  <link rel="stylesheet" href="villa.css?v=2">
+  <link rel="stylesheet" href="villa.css?v=3">
   <link rel="preload" href="js/engine.js" as="script">
   <link rel="preload" href="js/offline.js" as="script">
   <link rel="icon" href="brand/union-icon.svg" type="image/svg+xml">
@@ -86,32 +86,20 @@
     <div id="loading">
       <div class="loader-card">
         <img class="wordmark" src="brand/union.svg" alt="Union Ceramic">
-        <h2 class="loader-quote">Great things <em>take time.</em></h2>
-        <div class="loader-model" aria-hidden="true">
-          <svg id="architecture" viewBox="0 0 760 514" fill="none" xmlns="http://www.w3.org/2000/svg"></svg>
-        </div>
-        <div class="tile-preview" role="group" aria-label="Preview a floor pattern">
-          <button data-finish="pearl" aria-pressed="true">Pearl</button>
-          <button data-finish="stone" aria-pressed="false">Stone</button>
-          <button data-finish="slate" aria-pressed="false">Slate</button>
-          <button id="turnPreview" aria-label="Rotate preview tiles 90 degrees" aria-pressed="false" title="Rotate 90°"><svg><use href="#turn"/></svg></button>
-        </div>
-        <p class="tile-hint">Tap or drag on the floor to mix tiles</p>
         <div class="loader-meter">
           <div class="loader-meta">
-            <span id="message" role="status">Preparing your villa</span>
+            <span id="message" role="status">Great things take time.</span>
             <span id="percent">0%</span>
           </div>
           <div class="loader-bar" aria-hidden="true"><div class="loader-fill"></div></div>
         </div>
-        <progress max="100" value="0" class="sr-only"></progress>
+        <progress max="100" value="0" aria-label="Loading villa" class="sr-only"></progress>
         <button id="chooseFiles" hidden>Choose assets folder</button>
         <input id="folder" type="file" webkitdirectory multiple hidden>
         <button id="retry" hidden>Retry tour</button>
       </div>
     </div>
   </main>
-  <script async src="js/villa-loading.js?v=2"></script>
-  <script src="js/start.js?v=2"></script>
+  <script src="js/start.js?v=3"></script>
 </body>
 </html>

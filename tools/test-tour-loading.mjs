@@ -3,6 +3,21 @@ import {readFileSync} from 'node:fs';
 import {buildRoute,rooms} from '../js/palm-live-route.js';
 import {firstRooms,deferredRooms,openingPercent,loaderPercent,roomLevels,stopAt,upcoming} from '../js/palm-tour-loading.js';
 import {levelPrints} from '../js/palm-levels.js';
+import {COLLECTION} from '../js/collection.js';
+import {tilePreview,villaPalette} from '../js/palm-glaze.js';
+import {rippleDuration,rippleAt} from '../js/tile-ripple.js';
+
+assert.equal(rippleDuration,250);
+assert.equal(rippleAt(0,5).radius,0);
+assert.equal(rippleAt(1,5).radius,5);
+const asset=path=>readFileSync(new URL('../assets/'+path,import.meta.url));
+for(const map of ['sm_nor.webp','sm_rough.webp']){
+  const shared=asset('tiles/'+villaPalette.floor+'/'+map);
+  for(const {id} of COLLECTION){
+    assert(shared.equals(asset('tiles/'+id+'/'+map)),id+' needs its own '+map);
+  }
+}
+for(const {id} of COLLECTION)assert(asset(tilePreview(id)).length>0,'Missing preview for '+id);
 
 const read=name=>readFileSync(new URL('../assets/models/palm-live/'+name,import.meta.url));
 const meta=JSON.parse(read('villa.json'));

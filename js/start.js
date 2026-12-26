@@ -5,6 +5,7 @@
   const choose=document.getElementById('chooseFiles');
   const folder=document.getElementById('folder');
   const local=location.protocol==='file:';
+  const loadingText=message.textContent;
   // Reset only a refresh, before the player chooses a room or fetches furniture.
   // A fresh visit to a shared room link still opens that room.
   if(!local&&performance.getEntriesByType('navigation')[0]?.type==='reload'){
@@ -32,7 +33,6 @@
     }catch(error){
       if(local)throw error;
       // Only retry a failed download. Never start a running player twice.
-      message.textContent='Reconnecting to the villa…';
       await new Promise(resolve=>setTimeout(resolve,500));
       await script(src+'?retry=1');
     }
@@ -40,7 +40,7 @@
   async function start(){
     choose.hidden=true;
     meter.hidden=false;
-    message.textContent='Preparing the 3D villa';
+    message.textContent=loadingText;
     try{
       await load('js/engine.js');
       if(!window.Villa3D?.WebGLRenderer)throw new Error('Villa engine unavailable');

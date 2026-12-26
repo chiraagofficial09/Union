@@ -33,8 +33,8 @@ Your tile choices are stored in this browser when local storage is enabled.
 
 LOADING
 
-The opening screen includes an interactive tile sample. Pick a finish, rotate
-the layout or drag across the floor. The preview never changes saved tiles.
+The opening screen shows the Union Ceramic logo, “Great things take time.”
+and a progress bar.
 The opening bar reaches 100% when the first view is ready with the furnished
 ground floor, kitchen, pool, upper structure, lighting, reflections and saved
 tiles. This is the 50% milestone for the full tour.
@@ -47,6 +47,10 @@ skipped bedroom interiors until you reach the balcony. A shared room link
 opens that furnished room. Refreshing the web page from any room restarts
 the Short Tour at the entrance garden (#avenue). If you outrun a download
 the camera waits at the last furnished view.
+
+Selecting a tile starts a short ripple using the catalogue preview. The full
+print sharpens in place as it loads. Fast changes keep the latest selection.
+The ripple is skipped when reduced motion is enabled.
 
 HOSTING AND EDITING
 

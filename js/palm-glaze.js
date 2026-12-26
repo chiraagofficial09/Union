@@ -5,6 +5,7 @@ const glossy=.145;
 const floors=new Set(['floor','treads','utility','puja','powder','den','gallery','path','court',
   'balcony.court','pool.deck','bed1','bed2','bed3','bed4','bath1','bath2','bath3','bath4']);
 export const tilePrint=id=>'tiles/'+id+'/print.webp';
+export const tilePreview=id=>'tiles/'+id+'/sm_diff.webp';
 
 export function glazedRoughness(tile){
   return tile.finish==='Glossy'?glossy:tile.rough;

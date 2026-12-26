@@ -1,3 +1,4 @@
+import {villaPalette} from './palm-glaze.js';
 const T=window.Villa3D;
 
 // The light atlases store sqrt(linear irradiance / 8). Keep that indoor bounce,
@@ -265,7 +266,9 @@ export function daylight(loader,anisotropy,scans){
   async function relief(data){
     const key=finishes[data.name],tile=data.catalogue;
     if(!tile&&!key)return null;
-    const base=tile?'tiles/'+tile+'/sm_':'models/pbr/'+key+'/';
+    // All catalogue finishes share identical normal and roughness images.
+    // Reuse the pair already loaded for the default porcelain.
+    const base=tile?'tiles/'+villaPalette.floor+'/sm_':'models/pbr/'+key+'/';
     const [normal,rough]=await Promise.all([
       texture(base+(tile?'nor.webp':key==='plaster001'?'normal.webp':'normal_1k.webp')),
       texture(base+(tile?'rough.webp':'orm_1k.webp'))

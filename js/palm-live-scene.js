@@ -9,7 +9,7 @@ import {contacts} from './palm-contacts.js';
 import {reflections} from './palm-reflections.js';
 import {daylight,opalGlass,vanityGlaze,surfacePrint} from './palm-daylight.js';
 import {ceilingLighting} from './palm-ceiling-light.js';
-import {startingMaterial,matchTileScale,glazedRoughness,tilePrint} from './palm-glaze.js';
+import {startingMaterial,matchTileScale,glazedRoughness,tilePrint,tilePreview} from './palm-glaze.js';
 import {tileReveals} from './palm-tile-reveal.js';
 const {GLTFLoader}=window.Villa3D;
 const {MeshoptDecoder}=window.Villa3D;
@@ -58,14 +58,14 @@ export async function createLive(canvas,progress,meta){
     return map;
   }};
   const aniso=Math.min(renderer.capabilities.getMaxAnisotropy(),8);
-  const maps=async path=>{
-    const map=await loader.loadAsync(path);
+  function colorMap(map){
     map.flipY=false;
     map.colorSpace=T.SRGBColorSpace;
     map.wrapS=map.wrapT=T.RepeatWrapping;
     map.anisotropy=aniso;
     return map;
-  };
+  }
+  const maps=async path=>colorMap(await loader.loadAsync(path));
   const gltf=new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder);
   // Use the original wall prints for the first frame. The higher resolution
   // scans use the same UVs and can replace them without changing tile choices.
@@ -147,6 +147,8 @@ export async function createLive(canvas,progress,meta){
     groundFloor(),loader.loadAsync(asset('sky-light.webp')),loader.loadAsync('models/sky/bay_sky_equirect.webp'),
     loader.loadAsync(asset('room-light.webp')),gltf.loadAsync(asset('planting.glb')),scans
   ]);
+  // The bundled engine exposes TextureLoader but not its Texture class.
+  const Texture=light.constructor;
   const look=daylight(loader,aniso,reliefIndex);
   progress(20);
   for(const t of [light,rooms]){
@@ -359,7 +361,9 @@ export async function createLive(canvas,progress,meta){
   }
   await applyFinishes(scene,look.texture);
   const limit=Math.min(renderer.capabilities.maxTextureSize,renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE));
+  let lastView;
   function resize(){
+    lastView=null;
     const w=canvas.clientWidth,h=canvas.clientHeight;
     if(!w||!h)return;
     // Keep the canvas and its multisample buffers within the device budget.
@@ -370,7 +374,15 @@ export async function createLive(canvas,progress,meta){
     camera.aspect=w/h;
   }
   resize();
-  function draw(pose,pan,tilt,now=performance.now()){
+  function draw(pose,pan,tilt,now=performance.now(),revealing=false){
+    // During a stationary ripple the depth and reflection buffers can be
+    // reused. The final frame always refreshes both with the new finish.
+    if(revealing&&lastView&&pan===lastView.pan&&tilt===lastView.tilt&&
+       pose.every((v,i)=>v===lastView.pose[i])&&!renderer.shadowMap.needsUpdate){
+      ripple(now);
+      return false;
+    }
+    lastView={pose,pan,tilt};
     placeCamera(camera,pose,pan,tilt);
     renderer.toneMappingExposure=(dusk?.77:1)*(1.14+.18*T.MathUtils.smoothstep(pose[1],-4,2));
     look.poolTime.value=now*.001;
@@ -554,17 +566,44 @@ export async function createLive(canvas,progress,meta){
     parent.add(patch);
     return true;
   }
-  // Share a 2K print across matching surfaces without retaining every previous
-  // preview in the long-lived texture cache.
-  function print(id){
+  // Keep just the last few full prints for fast switching. Materials have
+  // independent UV transforms even when they share the same source image.
+  const recent=new Map(),downloading=new Map();
+  function cachedPrint(id){
     const original=cache.get(tilePrint(id));
-    if(original)return original.clone();
+    if(original)return original;
+    if(recent.has(id))return recent.get(id);
     for(const item of surfaces.values()){
-      if(item.mat?.map?.name===id)return item.mat.map.clone();
+      if(item.mat?.map?.name===id)return item.mat.map;
     }
-    return maps(tilePrint(id));
   }
-  async function finish(key,tile,rotate,animation=null){
+  async function fullPrint(id){
+    const existing=cachedPrint(id);
+    if(existing)return existing;
+    if(!downloading.has(id)){
+      const request=maps(tilePrint(id)).then(map=>{
+        recent.set(id,map);
+        if(recent.size>(compact?2:3))recent.delete(recent.keys().next().value);
+        return map;
+      }).finally(()=>downloading.delete(id));
+      downloading.set(id,request);
+    }
+    return downloading.get(id);
+  }
+  async function sharpen(item,serial,id,preview,redraw){
+    try{
+      const full=await fullPrint(id);
+      if(item.version!==serial)return;
+      // Keep the texture object so compare mode, rotation and panel UVs
+      // survive a late download, even when originals are currently visible.
+      preview.dispose();
+      preview.source=full.source;
+      preview.name=id;
+      preview.needsUpdate=true;
+      redraw();
+    }catch(error){console.warn('Keeping tile preview',id,error);}
+  }
+  async function finish(key,tile,rotate,{animation,thumbnail,redraw}={}){
     const item=surfaces.get(key);
     if(!item)throw Error('Surface missing '+key);
     const serial=++item.version;
@@ -574,15 +613,25 @@ export async function createLive(canvas,progress,meta){
       else removePatch(item);
       return true;
     }
-    let next=item.original,detail=item.detail;
+    let next=item.original,detail=item.detail,preview=false;
     if(tile){
-      const [color,scan]=await Promise.all([
-        print(tile.id),look.relief({catalogue:tile.id})
-      ]);
-      next=color;
+      const full=cachedPrint(tile.id);
+      if(full)next=full.clone();
+      else if(redraw&&thumbnail?.complete&&thumbnail.naturalWidth){
+        // Use the already visible design even when HTTP caching is disabled.
+        next=colorMap(new Texture(thumbnail));
+        next.needsUpdate=true;
+        preview=true;
+      }else if(redraw){
+        try{
+          next=await maps(tilePreview(tile.id));
+          preview=true;
+        }catch{next=(await fullPrint(tile.id)).clone();}
+      }else next=(await fullPrint(tile.id)).clone();
+      const scan=await look.relief({catalogue:tile.id});
       if(serial===item.version&&item.entry&&!item.mat)await addPatch(item,tile,serial);
       if(serial!==item.version){next.dispose();return false;}
-      next.name=tile.id;
+      if(!preview)next.name=tile.id;
       next.repeat.setScalar(1/(tile.span*item.data.scale));
       next.rotation=rotate?Math.PI/2:0;
       next.center.set(.5,.5);
@@ -610,6 +659,8 @@ export async function createLive(canvas,progress,meta){
     const release=()=>{
       if(old&&old!==item.original)old.dispose();
       if(override){override.normal.dispose();override.rough.dispose();}
+      // A superseded ripple never starts an unnecessary large download.
+      if(preview&&serial===item.version)sharpen(item,serial,tile.id,next,redraw);
     };
     if(animation)reveals.start(item,camera,animation.origin,previous,release);
     else release();

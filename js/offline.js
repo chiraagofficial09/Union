@@ -830,6 +830,61 @@
     } };
   }
 
+  // js/palm-glaze.js
+  var villaPalette = { floor: "endless_golden_satvario", wall: "endless_nivea_grey" };
+  var glossy = 0.145;
+  var floors = /* @__PURE__ */ new Set([
+    "floor",
+    "treads",
+    "utility",
+    "puja",
+    "powder",
+    "den",
+    "gallery",
+    "path",
+    "court",
+    "balcony.court",
+    "pool.deck",
+    "bed1",
+    "bed2",
+    "bed3",
+    "bed4",
+    "bath1",
+    "bath2",
+    "bath3",
+    "bath4"
+  ]);
+  var tilePrint = (id) => "tiles/" + id + "/print.webp";
+  var tilePreview = (id) => "tiles/" + id + "/sm_diff.webp";
+  function glazedRoughness(tile) {
+    return tile.finish === "Glossy" ? glossy : tile.rough;
+  }
+  function startingMaterial(m) {
+    if (m.surface === "tv" || !m.catalogue && !m.surface) return m;
+    const floor = m.surface ? floors.has(m.surface) : m.name === "Taupe | wet rooms" || m.name === "Ivory | interior porcelain";
+    const catalogue = floor ? villaPalette.floor : villaPalette.wall;
+    return {
+      ...m,
+      catalogue,
+      texture: tilePrint(catalogue),
+      scale: 1 / 2.4,
+      rough: glossy,
+      color: [0.97, 0.95, 0.91],
+      metal: 0,
+      floorReflection: floor && !["treads", "path", "court", "balcony.court", "pool.deck"].includes(m.surface)
+    };
+  }
+  function matchTileScale(mesh, scale) {
+    const repeat = 1 / (2.4 * scale);
+    if (Math.abs(repeat - 1) < 1e-5) return;
+    const source = mesh.geometry.attributes.uv;
+    const uv = source.clone();
+    for (let i = 0; i < source.count; i++) {
+      uv.setXY(i, (source.getX(i) - 0.5) * repeat + 0.5, (source.getY(i) - 0.5) * repeat + 0.5);
+    }
+    mesh.geometry.setAttribute("uv", uv);
+  }
+
   // js/palm-daylight.js
   var T6 = window.Villa3D;
   function bouncedLight(shader) {
@@ -1082,7 +1137,7 @@
     async function relief(data) {
       const key = finishes[data.name], tile = data.catalogue;
       if (!tile && !key) return null;
-      const base = tile ? "tiles/" + tile + "/sm_" : "models/pbr/" + key + "/";
+      const base = tile ? "tiles/" + villaPalette.floor + "/sm_" : "models/pbr/" + key + "/";
       const [normal, rough] = await Promise.all([
         texture(base + (tile ? "nor.webp" : key === "plaster001" ? "normal.webp" : "normal_1k.webp")),
         texture(base + (tile ? "rough.webp" : "orm_1k.webp"))
@@ -1408,64 +1463,10 @@
     } };
   }
 
-  // js/palm-glaze.js
-  var villaPalette = { floor: "endless_golden_satvario", wall: "endless_nivea_grey" };
-  var glossy = 0.145;
-  var floors = /* @__PURE__ */ new Set([
-    "floor",
-    "treads",
-    "utility",
-    "puja",
-    "powder",
-    "den",
-    "gallery",
-    "path",
-    "court",
-    "balcony.court",
-    "pool.deck",
-    "bed1",
-    "bed2",
-    "bed3",
-    "bed4",
-    "bath1",
-    "bath2",
-    "bath3",
-    "bath4"
-  ]);
-  var tilePrint = (id) => "tiles/" + id + "/print.webp";
-  function glazedRoughness(tile) {
-    return tile.finish === "Glossy" ? glossy : tile.rough;
-  }
-  function startingMaterial(m) {
-    if (m.surface === "tv" || !m.catalogue && !m.surface) return m;
-    const floor = m.surface ? floors.has(m.surface) : m.name === "Taupe | wet rooms" || m.name === "Ivory | interior porcelain";
-    const catalogue = floor ? villaPalette.floor : villaPalette.wall;
-    return {
-      ...m,
-      catalogue,
-      texture: tilePrint(catalogue),
-      scale: 1 / 2.4,
-      rough: glossy,
-      color: [0.97, 0.95, 0.91],
-      metal: 0,
-      floorReflection: floor && !["treads", "path", "court", "balcony.court", "pool.deck"].includes(m.surface)
-    };
-  }
-  function matchTileScale(mesh, scale) {
-    const repeat = 1 / (2.4 * scale);
-    if (Math.abs(repeat - 1) < 1e-5) return;
-    const source = mesh.geometry.attributes.uv;
-    const uv = source.clone();
-    for (let i = 0; i < source.count; i++) {
-      uv.setXY(i, (source.getX(i) - 0.5) * repeat + 0.5, (source.getY(i) - 0.5) * repeat + 0.5);
-    }
-    mesh.geometry.setAttribute("uv", uv);
-  }
-
   // js/tile-ripple.js
-  var rippleDuration = 1500;
+  var rippleDuration = 250;
   function rippleAt(t, maxRadius) {
-    return { radius: (1 - (1 - t) ** 3) * maxRadius, ring: 1 - t * 0.6 };
+    return { radius: (1 - (1 - t) ** 2) * maxRadius, ring: 1 - t * 0.6 };
   }
   var rippleShader = `
   float rippleWeight(float distanceM,float radius){
@@ -1666,14 +1667,14 @@
       return map;
     } };
     const aniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
-    const maps = async (path) => {
-      const map = await loader.loadAsync(path);
+    function colorMap(map) {
       map.flipY = false;
       map.colorSpace = T9.SRGBColorSpace;
       map.wrapS = map.wrapT = T9.RepeatWrapping;
       map.anisotropy = aniso;
       return map;
-    };
+    }
+    const maps = async (path) => colorMap(await loader.loadAsync(path));
     const gltf = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder);
     const wallPrints = /* @__PURE__ */ new Map();
     for (const data of materials) {
@@ -1767,6 +1768,7 @@
       gltf.loadAsync(asset("planting.glb")),
       scans
     ]);
+    const Texture = light.constructor;
     const look = daylight(loader, aniso, reliefIndex);
     progress(20);
     for (const t of [light, rooms2]) {
@@ -1982,7 +1984,9 @@
     }
     await applyFinishes(scene, look.texture);
     const limit = Math.min(renderer.capabilities.maxTextureSize, renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE));
+    let lastView;
     function resize() {
+      lastView = null;
       const w = canvas2.clientWidth, h = canvas2.clientHeight;
       if (!w || !h) return;
       const dpr = Math.min(devicePixelRatio || 1, 1.5);
@@ -1992,7 +1996,12 @@
       camera.aspect = w / h;
     }
     resize();
-    function draw(pose, pan2, tilt2, now = performance.now()) {
+    function draw(pose, pan2, tilt2, now = performance.now(), revealing = false) {
+      if (revealing && lastView && pan2 === lastView.pan && tilt2 === lastView.tilt && pose.every((v, i) => v === lastView.pose[i]) && !renderer.shadowMap.needsUpdate) {
+        ripple(now);
+        return false;
+      }
+      lastView = { pose, pan: pan2, tilt: tilt2 };
       placeCamera(camera, pose, pan2, tilt2);
       renderer.toneMappingExposure = (dusk ? 0.77 : 1) * (1.14 + 0.18 * T9.MathUtils.smoothstep(pose[1], -4, 2));
       look.poolTime.value = now * 1e-3;
@@ -2168,15 +2177,42 @@
       parent.add(patch);
       return true;
     }
-    function print(id) {
+    const recent = /* @__PURE__ */ new Map(), downloading = /* @__PURE__ */ new Map();
+    function cachedPrint(id) {
       const original = cache.get(tilePrint(id));
-      if (original) return original.clone();
+      if (original) return original;
+      if (recent.has(id)) return recent.get(id);
       for (const item of surfaces.values()) {
-        if (item.mat?.map?.name === id) return item.mat.map.clone();
+        if (item.mat?.map?.name === id) return item.mat.map;
       }
-      return maps(tilePrint(id));
     }
-    async function finish(key, tile, rotate, animation = null) {
+    async function fullPrint(id) {
+      const existing = cachedPrint(id);
+      if (existing) return existing;
+      if (!downloading.has(id)) {
+        const request = maps(tilePrint(id)).then((map) => {
+          recent.set(id, map);
+          if (recent.size > (compact ? 2 : 3)) recent.delete(recent.keys().next().value);
+          return map;
+        }).finally(() => downloading.delete(id));
+        downloading.set(id, request);
+      }
+      return downloading.get(id);
+    }
+    async function sharpen(item, serial, id, preview, redraw) {
+      try {
+        const full = await fullPrint(id);
+        if (item.version !== serial) return;
+        preview.dispose();
+        preview.source = full.source;
+        preview.name = id;
+        preview.needsUpdate = true;
+        redraw();
+      } catch (error) {
+        console.warn("Keeping tile preview", id, error);
+      }
+    }
+    async function finish(key, tile, rotate, { animation, thumbnail, redraw } = {}) {
       const item = surfaces.get(key);
       if (!item) throw Error("Surface missing " + key);
       const serial = ++item.version;
@@ -2186,19 +2222,29 @@
         else removePatch(item);
         return true;
       }
-      let next = item.original, detail = item.detail;
+      let next = item.original, detail = item.detail, preview = false;
       if (tile) {
-        const [color, scan] = await Promise.all([
-          print(tile.id),
-          look.relief({ catalogue: tile.id })
-        ]);
-        next = color;
+        const full = cachedPrint(tile.id);
+        if (full) next = full.clone();
+        else if (redraw && thumbnail?.complete && thumbnail.naturalWidth) {
+          next = colorMap(new Texture(thumbnail));
+          next.needsUpdate = true;
+          preview = true;
+        } else if (redraw) {
+          try {
+            next = await maps(tilePreview(tile.id));
+            preview = true;
+          } catch {
+            next = (await fullPrint(tile.id)).clone();
+          }
+        } else next = (await fullPrint(tile.id)).clone();
+        const scan = await look.relief({ catalogue: tile.id });
         if (serial === item.version && item.entry && !item.mat) await addPatch(item, tile, serial);
         if (serial !== item.version) {
           next.dispose();
           return false;
         }
-        next.name = tile.id;
+        if (!preview) next.name = tile.id;
         next.repeat.setScalar(1 / (tile.span * item.data.scale));
         next.rotation = rotate ? Math.PI / 2 : 0;
         next.center.set(0.5, 0.5);
@@ -2229,6 +2275,7 @@
           override.normal.dispose();
           override.rough.dispose();
         }
+        if (preview && serial === item.version) sharpen(item, serial, tile.id, next, redraw);
       };
       if (animation) reveals.start(item, camera, animation.origin, previous, release);
       else release();
@@ -2713,7 +2760,7 @@
   var reduced = matchMedia("(prefers-reduced-motion:reduce)");
   var touch = matchMedia("(pointer:coarse)").matches;
   var clamp = (v, min, high) => Math.min(high, Math.max(min, v));
-  var thumb = (t) => assetURL("tiles/" + t.id + "/sm_diff.webp");
+  var thumb = (t) => assetURL(tilePreview(t.id));
   var model;
   var route;
   var shortRoute;
@@ -2942,7 +2989,7 @@
     pan = reduced.matches ? head : turnAngle(pan, head, dt, drag);
     tilt = reduced.matches ? pitch2 : turnAngle(tilt, pitch2, dt, drag);
     const revealing = model?.updateReveals(now, reduced.matches);
-    const poolInView = model.draw(route.at(pos), pan, tilt, reduced.matches ? 0 : now);
+    const poolInView = model.draw(route.at(pos), pan, tilt, reduced.matches ? 0 : now, revealing && !capture);
     if (capture) {
       capture = false;
       const filename = "Union-Ceramic-Villa-" + route.stops[chapter].id + ".jpg";
@@ -3057,7 +3104,8 @@
     try {
       compare(false);
       const animation = reduced.matches ? null : { origin: pickOrigin };
-      if (!await model.finish(key, tile, rotate, animation)) return;
+      const thumbnail = tile && thumbnails.get(tile.id);
+      if (!await model.finish(key, tile, rotate, { animation, thumbnail, redraw: schedule })) return;
       if (tile) selections[id] = { id: tile.id, rotate };
       else delete selections[id];
       persist(id);
@@ -3086,6 +3134,7 @@
       $("#edit").focus({ preventScroll: true });
     }
   }
+  var thumbnails = /* @__PURE__ */ new Map();
   var featured = ["ukrain_black", "wild_onyx", "statuario_ice", "katni_natural", "statuario_red"];
   for (const t of [...featured.map((id) => byId.get(id)), ...COLLECTION.filter((t2) => !featured.includes(t2.id))]) {
     const b2 = document.createElement("button"), img = new Image();
@@ -3095,6 +3144,7 @@
     img.alt = "";
     img.loading = "lazy";
     img.src = thumb(t);
+    thumbnails.set(t.id, img);
     b2.append(img);
     b2.onclick = () => apply(t);
     $("#designs").append(b2);
@@ -3280,7 +3330,7 @@
       const tile = tileFor(key);
       if (!tile) return;
       try {
-        await scene.finish(key, tile, !!selections[nameFor(key)].rotate);
+        await scene.finish(key, tile, !!selections[nameFor(key)].rotate, { redraw: schedule });
       } catch {
         delete selections[nameFor(key)];
       }
@@ -3344,11 +3394,9 @@
     else requestAnimationFrame(next);
   }
   var lastPercent = 0;
-  function setProgress(n, text) {
+  function setProgress(n) {
     const loading = $("#loading");
     if (loading.classList.contains("error")) return;
-    const message = $("#message");
-    if (text && message.textContent !== text) message.textContent = text;
     const percent = loaderPercent(n);
     if (percent <= lastPercent) return;
     lastPercent = percent;
@@ -3364,10 +3412,10 @@
     loading.classList.add("ready");
     setTimeout(() => {
       if (loading.classList.contains("ready")) loading.hidden = true;
-    }, reduced.matches ? 0 : 460);
+    }, reduced.matches ? 0 : 220);
   }
   async function init() {
-    setProgress(2, "Preparing your villa");
+    setProgress(2);
     const meta = await fetch(assetURL("models/palm-live/villa.json")).then((r) => {
       if (!r.ok) throw Error(`Failed to load villa.json (HTTP ${r.status})`);
       return r.json();
@@ -3379,21 +3427,17 @@
     const full = ["long", "full"].includes(options.get("tour")) || Object.hasOwn(rooms, id) && !highlights.includes(id);
     const start = full ? fullRoute : shortRoute;
     const time = start.stops.find((s) => s.id === id)?.time || 0;
-    model = await createLive(canvas, (n) => {
-      const label = n < 20 ? "Loading the villa and furniture" : n < 25 ? "Applying tiles and finishes" : n < 32 ? "Setting up daylight" : n < 39 ? "Preparing reflections" : "Finishing the ground floor";
-      setProgress(n, label);
-    }, meta);
-    setProgress(48, "Applying saved finishes");
+    model = await createLive(canvas, setProgress, meta);
+    setProgress(48);
     await restoreFinishes(model);
     for (const level of firstRooms) ready.add(level);
     model.resize();
     const stop = start.stops[stopAt(start, time)];
     performance.mark("villa-ground");
-    setProgress(49, "Preparing your view");
+    setProgress(49);
     let available = true;
     for (const level of roomLevels(stop)) {
       if (ready.has(level)) continue;
-      setProgress(49, "Opening " + stop.title);
       if (!await loadRoom(level)) {
         available = false;
         break;
@@ -3402,7 +3446,7 @@
     if ($("#loading").classList.contains("error")) return;
     setRoute(start, available ? time : 0);
     paint(performance.now());
-    setProgress(openingPercent, "Ready to explore");
+    setProgress(openingPercent);
     await reveal2();
     if (!route) return;
     opened = true;
