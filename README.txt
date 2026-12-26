@@ -55,7 +55,8 @@ Keep the licenses/ notices with any distribution. No dependency installation or 
 needed to run the villa. The launcher and serve.cjs are for desktop use only.
 To preview edits, run node serve.cjs and open the local address it prints.
 
-The hosted player loads js/palm-live.js and its source modules directly.
+The website and the extracted folder both run the bundled player in js/offline.js.
+This keeps the tour modules together when the website is updated.
 The player uses villa.glb for the ground floor, planting.glb for the landscape
 and villa-shell.glb for the upper structure. The other room models are generated
 from villa-upper.glb. Keep both original exports. After changing them, check the
@@ -64,6 +65,6 @@ room assignments in tools/split-levels.mjs and regenerate the models and print l
     node tools/split-levels.mjs
     node tools/test-tour-loading.mjs
 js/engine.js includes Three.js, GLTFLoader, Reflector and MeshoptDecoder.
-js/offline.js is the classic-script build for opening a local file. After editing the player
-modules, refresh that copy with a locally installed esbuild CLI from the villa folder.
+After editing the player modules, rebuild js/offline.js with a locally installed
+esbuild CLI from the villa folder before previewing or deploying.
     esbuild js/palm-live.js --bundle --format=iife --outfile=js/offline.js --banner:js="// Local-file player generated from palm-live.js and its imports."

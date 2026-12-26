@@ -14,14 +14,28 @@
     history.replaceState(history.state,'',entrance);
   }
   retry.onclick=()=>location.reload();
-  function load(src){
+  function script(src){
     return new Promise((resolve,reject)=>{
       const tag=document.createElement('script');
       tag.onload=resolve;
-      tag.onerror=reject;
+      tag.onerror=()=>{
+        tag.remove();
+        reject(new Error('Could not load '+src));
+      };
       tag.src=src;
       document.body.append(tag);
     });
+  }
+  async function load(src){
+    try{
+      await script(src);
+    }catch(error){
+      if(local)throw error;
+      // Only retry a failed download. Never start a running player twice.
+      message.textContent='Reconnecting to the villa…';
+      await new Promise(resolve=>setTimeout(resolve,500));
+      await script(src+'?retry=1');
+    }
   }
   async function start(){
     choose.hidden=true;
@@ -29,11 +43,15 @@
     message.textContent='Preparing the 3D villa';
     try{
       await load('js/engine.js');
-      if(local)await load('js/offline.js');
-      else await import('./palm-live.js');
+      if(!window.Villa3D?.WebGLRenderer)throw new Error('Villa engine unavailable');
+      // Both web and file players use the same self-contained build so cached
+      // modules from a previous release cannot be mixed into the new tour.
+      await load('js/offline.js');
     }catch(error){
       console.error(error);
-      message.textContent='Extract the complete Union Ceramic Villa ZIP and try again.';
+      message.textContent=local
+        ?'Extract the complete Union Ceramic Villa ZIP and try again.'
+        :'The tour could not start. Check your connection and retry.';
       meter.hidden=true;
       retry.hidden=false;
     }

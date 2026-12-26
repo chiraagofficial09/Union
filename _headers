@@ -10,7 +10,7 @@
   X-Content-Type-Options: nosniff
 
 /js/*
-  Cache-Control: public, max-age=300
+  Cache-Control: no-cache
   X-Content-Type-Options: nosniff
 
 /index.html
@@ -18,5 +18,5 @@
   X-Content-Type-Options: nosniff
 
 /villa.css
-  Cache-Control: public, max-age=300
+  Cache-Control: no-cache
   X-Content-Type-Options: nosniff
